@@ -53,19 +53,16 @@ async function callBlockMethod<T>(
 ): Promise<T | null> {
   if (!target.blockId) return null;
 
-  const cmdArgs = ["api", "call", "block.method"];
+  const cmdArgs = ["api", "call"];
 
   if (target.sessionId) cmdArgs.push("-s", target.sessionId);
 
   const payload: Record<string, unknown> = {
     block_id: target.blockId,
-    method,
-    args,
+    ...args,
   };
 
-  if (target.sessionId) payload.session_id = target.sessionId;
-
-  cmdArgs.push("--input", JSON.stringify(payload));
+  cmdArgs.push(method, JSON.stringify(payload));
 
   try {
     const out = await runRex(cmdArgs);
@@ -73,6 +70,26 @@ async function callBlockMethod<T>(
   } catch {
     return null;
   }
+}
+
+export function normalizeTerminalPwd(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+
+  if (!trimmed) return undefined;
+
+  if (trimmed.startsWith("file://")) {
+    try {
+      return decodeURIComponent(new URL(trimmed).pathname);
+    } catch {
+      return trimmed;
+    }
+  }
+
+  return trimmed;
+}
+
+export function isPasswordPrompt(inputMode: TerminalInputModeResponse | null | undefined): boolean {
+  return Boolean(inputMode && inputMode.echo === false && inputMode.canonical !== false);
 }
 
 export async function resolveFocusedTarget(explicit?: RexTarget): Promise<RexTarget> {
@@ -147,7 +164,7 @@ export async function captureSnapshot(explicit?: RexTarget): Promise<TerminalSna
     sessionId: target.sessionId,
     blockId: target.blockId,
     title: titleRes?.title,
-    pwd: pwdRes?.pwd || processRes?.foreground?.cwd,
+    pwd: processRes?.foreground?.cwd || normalizeTerminalPwd(pwdRes?.pwd),
     screenText,
     process: processRes,
     modes: modesRes,
@@ -269,7 +286,7 @@ export async function writeToSnapshot(
     submit?: boolean;
   },
 ): Promise<HostWriteResult> {
-  if (snapshot.inputMode && snapshot.inputMode.echo === false) {
+  if (isPasswordPrompt(snapshot.inputMode)) {
     throw new Error("Refusing to inject text into a no-echo (password/secret) terminal prompt.");
   }
 
