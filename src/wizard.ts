@@ -13,6 +13,7 @@ import {
 } from "@clack/prompts";
 import { installRexPlugin } from "../install.ts";
 import { DEFAULT_CONFIG, getConfigPath, loadConfig, resolveApiKey, saveConfig } from "./config.ts";
+import { initDefaultModeFiles } from "./modes.ts";
 import type { EffortLevel, LlmProvider, PluginConfig, RewriteMode } from "./types.ts";
 
 function abortIfCancelled<T>(value: T | symbol): Exclude<T, symbol> {
@@ -267,6 +268,7 @@ export async function runSetupWizard(): Promise<void> {
   const s = spinner();
   s.start("Saving configuration...");
   const configPath = saveConfig(config);
+  const modeFiles = initDefaultModeFiles();
   let rexMessage = "Skipped Rex registration.";
 
   if (shouldInstallRex) {
@@ -285,6 +287,7 @@ export async function runSetupWizard(): Promise<void> {
   note(
     [
       `Config:   ${configPath}`,
+      `Modes:    ${modeFiles.dir}`,
       `Provider: ${provider} (${model}, effort: ${effort})`,
       `Mode:     ${defaultMode}`,
       `Docs:     ${includeProjectDocs ? "AGENTS.md, README.md" : "disabled"}`,

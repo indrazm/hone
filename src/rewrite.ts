@@ -2,6 +2,7 @@ import { createAnthropic } from "@anvia/anthropic";
 import { createOpenAI, createOpenAICompatible } from "@anvia/openai";
 import { generateCompletion, type CompletionModel } from "@anvia/core/completion";
 import { resolveApiKey } from "./config.ts";
+import { loadModePrompt } from "./modes.ts";
 import { loadProjectDocs } from "./project-context.ts";
 import { ensurePreservedTokens, extractPreservedTokens } from "./tokens.ts";
 import type {
@@ -12,22 +13,14 @@ import type {
   RewriteResponse,
 } from "./types.ts";
 
-const MODE_INSTRUCTIONS: Record<RewriteMode, string> = {
-  balanced:
-    "Produce a clear, structured, actionable prompt that keeps the user's intent concise without unnecessary bloat.",
-  concise: "Produce a tight, minimal structured prompt. Use short bullet points and remove fluff.",
-  thorough:
-    "Produce a comprehensive structured prompt including edge cases, constraints, and explicit verification steps.",
-  debug:
-    "Frame the prompt as a root-cause debugging request: observed behavior, expected behavior, relevant context, and verification steps.",
-  plan: "Frame the prompt as a planning request: ask for a concrete step-by-step plan, risks/trade-offs, and files to change before editing.",
-};
-
 export function buildSystemPrompt(mode: RewriteMode, agent: AgentId): string {
+  const loaded = loadModePrompt(mode);
+  const modeInstruction = loaded.content.replaceAll("{{agent}}", agent);
+
   return [
     "You are an expert prompt engineer rewriting rough terminal developer input into a clear, structured prompt for a coding agent.",
     `Target coding agent: ${agent}.`,
-    MODE_INSTRUCTIONS[mode],
+    modeInstruction,
     "Rules:",
     "- Preserve every literal file path, symbol name, CLI command, error message, branch name, and URL verbatim.",
     "- Preserve every @mention token (e.g. @src/app.ts, @dir/) and every pasted file/image/text chip (e.g. [Image #1], [Pasted text #1 +12 lines], [File ...]) and any leading /command verbatim.",

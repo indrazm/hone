@@ -1,6 +1,6 @@
 {
   "name": "rephrase",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Rex plugin and Bun CLI to detect terminal agent input and improve it into a structured prompt.",
   "bin": {
     "rephrase": "./src/cli.ts"
