@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import type { HostWriteResult, LoadingIndicator, TerminalHost } from "./host.ts";
+import { runProcess } from "./process.ts";
 import type { AgentId, TerminalSnapshot } from "./types.ts";
 
 function resolveBinary(envVar: string, name: string): string {
@@ -9,25 +11,8 @@ function resolveBinary(envVar: string, name: string): string {
   return Bun.which(name) ?? name;
 }
 
-async function runCmd(bin: string, args: string[], stdinText?: string): Promise<string> {
-  const proc = Bun.spawn([bin, ...args], {
-    stdin: stdinText !== undefined ? new TextEncoder().encode(stdinText) : "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-
-  if (exitCode !== 0) {
-    throw new Error(
-      `${bin} ${args.join(" ")} failed (${exitCode}): ${stderr.trim() || stdout.trim()}`,
-    );
-  }
-
-  return stdout;
+function runCmd(bin: string, args: string[], stdinText?: string): Promise<string> {
+  return runProcess([bin, ...args], { stdinText });
 }
 
 function runHc(args: string[]): Promise<string> {
@@ -133,7 +118,7 @@ export async function writeHerdrText(options: {
   text: string;
   clear?: boolean;
   submit?: boolean;
-}): Promise<{ blockId: string; bytesWritten: number }> {
+}): Promise<HostWriteResult> {
   if (options.clear !== false) {
     await runHc(["keys", options.paneId, "ctrl+e", "ctrl+u"]);
   }
@@ -147,6 +132,59 @@ export async function writeHerdrText(options: {
 
   return {
     blockId: options.paneId,
+    bracketedPaste: false,
     bytesWritten: Buffer.byteLength(options.text, "utf8"),
   };
 }
+
+export async function startHerdrLoadingIndicator(options: {
+  paneId: string;
+  originalDraft: string;
+}): Promise<LoadingIndicator> {
+  let stopped = false;
+
+  try {
+    await writeHerdrText({
+      paneId: options.paneId,
+      text: "⏳ Improving...",
+      clear: true,
+      submit: false,
+    });
+  } catch {}
+
+  return {
+    async stop(outcome?: "success" | "error") {
+      if (stopped) return;
+
+      stopped = true;
+
+      if (outcome === "error") {
+        try {
+          await writeHerdrText({
+            paneId: options.paneId,
+            text: options.originalDraft,
+            clear: true,
+            submit: false,
+          });
+        } catch {}
+      }
+    },
+  };
+}
+
+export const herdrHost: TerminalHost = {
+  id: "herdr",
+  captureSnapshot: (target) => captureHerdrSnapshot(target?.blockId),
+  startLoadingIndicator: ({ snapshot, originalDraft }) =>
+    startHerdrLoadingIndicator({
+      paneId: snapshot.blockId!,
+      originalDraft,
+    }),
+  writeText: ({ snapshot, text, clear, submit }) =>
+    writeHerdrText({
+      paneId: snapshot.blockId!,
+      text,
+      clear,
+      submit,
+    }),
+};

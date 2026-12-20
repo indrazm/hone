@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { VERSION } from "./version.ts";
 
 const DEFAULT_REPO = "indrazm/rephrase";
+const FETCH_TIMEOUT_MS = 30_000;
 
 export interface ReleaseAsset {
   name: string;
@@ -116,6 +117,7 @@ export async function fetchLatestRelease(repo: string = getRepo()): Promise<Gith
       Accept: "application/vnd.github+json",
       "User-Agent": `rephrase/${VERSION}`,
     },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -172,6 +174,7 @@ export async function upgradeSelf(options?: {
 
   const binResponse = await fetch(asset.browser_download_url, {
     headers: { "User-Agent": `rephrase/${VERSION}` },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
   if (!binResponse.ok) {
@@ -186,6 +189,7 @@ export async function upgradeSelf(options?: {
   if (checksumAsset) {
     const checksumResponse = await fetch(checksumAsset.browser_download_url, {
       headers: { "User-Agent": `rephrase/${VERSION}` },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
     if (!checksumResponse.ok) {
@@ -197,12 +201,14 @@ export async function upgradeSelf(options?: {
     const checksums = parseChecksums(await checksumResponse.text());
     const expected = checksums.get(assetName);
 
-    if (expected) {
-      const actual = createHash("sha256").update(binaryBuffer).digest("hex");
+    if (!expected) {
+      throw new Error(`checksums.txt does not contain an entry for ${assetName}`);
+    }
 
-      if (actual !== expected) {
-        throw new Error(`Checksum mismatch for ${assetName}: expected ${expected}, got ${actual}`);
-      }
+    const actual = createHash("sha256").update(binaryBuffer).digest("hex");
+
+    if (actual !== expected) {
+      throw new Error(`Checksum mismatch for ${assetName}: expected ${expected}, got ${actual}`);
     }
   }
 

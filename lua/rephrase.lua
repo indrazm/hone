@@ -4,8 +4,9 @@
 
 local HOME = os.getenv("HOME") or ""
 local LOCAL_BIN = HOME ~= "" and (HOME .. "/.local/bin/rephrase") or ""
-local DEV_ROOT = "/Volumes/indrazm-ext/personal/rephrase"
-local DEV_BIN = DEV_ROOT .. "/dist/rephrase"
+local DEV_ROOT = os.getenv("REPHRASE_DEV_ROOT") or ""
+local DEV_BIN = DEV_ROOT ~= "" and (DEV_ROOT .. "/dist/rephrase") or ""
+local DEV_CLI = DEV_ROOT ~= "" and (DEV_ROOT .. "/src/cli.ts") or ""
 -- NOTE: Rex init.lua requires a non-modifier key in rex.bind (bare Option/Alt
 -- double-tap is not supported by Rex's keymap parser). For true double-Option
 -- (⌥⌥) on macOS, trigger `rephrase run` from Karabiner/Hammerspoon.
@@ -22,7 +23,7 @@ local function run_async(mode, block_id)
   end
 
   local script = string.format(
-    "if command -v rephrase >/dev/null 2>&1; then nohup rephrase %s >>/tmp/rephrase.log 2>&1 </dev/null & elif [ -n %s ] && [ -x %s ]; then nohup %s %s >>/tmp/rephrase.log 2>&1 </dev/null & elif [ -x %s ]; then nohup %s %s >>/tmp/rephrase.log 2>&1 </dev/null & else nohup bun run %s %s >>/tmp/rephrase.log 2>&1 </dev/null & fi",
+    "if command -v rephrase >/dev/null 2>&1; then nohup rephrase %s >>/tmp/rephrase.log 2>&1 </dev/null & elif [ -n %s ] && [ -x %s ]; then nohup %s %s >>/tmp/rephrase.log 2>&1 </dev/null & elif [ -n %s ] && [ -x %s ]; then nohup %s %s >>/tmp/rephrase.log 2>&1 </dev/null & elif [ -n %s ] && [ -f %s ]; then nohup bun run %s %s >>/tmp/rephrase.log 2>&1 </dev/null & else echo 'rephrase binary not found' >>/tmp/rephrase.log; fi",
     args,
     shell_quote(LOCAL_BIN),
     shell_quote(LOCAL_BIN),
@@ -30,8 +31,11 @@ local function run_async(mode, block_id)
     args,
     shell_quote(DEV_BIN),
     shell_quote(DEV_BIN),
+    shell_quote(DEV_BIN),
     args,
-    shell_quote(DEV_ROOT .. "/src/cli.ts"),
+    shell_quote(DEV_CLI),
+    shell_quote(DEV_CLI),
+    shell_quote(DEV_CLI),
     args
   )
 

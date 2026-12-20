@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getConfigPath } from "./config.ts";
+import { getConfigPath, isSafeModeName } from "./config.ts";
+
+export { isSafeModeName };
 
 export type BuiltInMode = "balanced" | "concise" | "thorough" | "debug" | "plan";
 
@@ -17,8 +19,6 @@ export const DEFAULT_MODE_PROMPTS: Record<BuiltInMode, string> = {
 
 export const BUILT_IN_MODES = Object.keys(DEFAULT_MODE_PROMPTS) as BuiltInMode[];
 
-const SAFE_MODE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
-
 export interface ModeEntry {
   name: string;
   source: "file" | "builtin";
@@ -31,10 +31,6 @@ export interface LoadedModePrompt extends ModeEntry {
 
 export function getModesDir(): string {
   return join(dirname(getConfigPath()), "modes");
-}
-
-export function isSafeModeName(mode: string): boolean {
-  return SAFE_MODE_NAME_RE.test(mode) && !mode.includes("..");
 }
 
 function isBuiltInMode(mode: string): mode is BuiltInMode {

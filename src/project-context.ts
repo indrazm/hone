@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 export interface ProjectDoc {
@@ -61,25 +61,35 @@ export function loadProjectDocs(
     for (const dir of searchDirs) {
       const candidate = join(dir, name);
 
-      if (existsSync(candidate)) {
-        foundPath = candidate;
-        break;
+      if (!existsSync(candidate)) continue;
+
+      try {
+        if (statSync(candidate).isFile()) {
+          foundPath = candidate;
+          break;
+        }
+      } catch {
+        continue;
       }
     }
 
     if (!foundPath) continue;
 
+    let raw: string;
+
     try {
-      const raw = readFileSync(foundPath, "utf8").trim();
+      raw = readFileSync(foundPath, "utf8").trim();
+    } catch {
+      continue;
+    }
 
-      if (!raw) continue;
+    if (!raw) continue;
 
-      const limit = Math.min(maxCharsPerFile, remaining);
-      const truncated = raw.length > limit;
-      const content = truncated ? `${raw.slice(0, limit).trimEnd()}\n[truncated]` : raw;
-      docs.push({ name, path: foundPath, content, truncated });
-      remaining -= content.length;
-    } catch {}
+    const limit = Math.min(maxCharsPerFile, remaining);
+    const truncated = raw.length > limit;
+    const content = truncated ? `${raw.slice(0, limit).trimEnd()}\n[truncated]` : raw;
+    docs.push({ name, path: foundPath, content, truncated });
+    remaining -= content.length;
   }
 
   if (docs.length === 0) {

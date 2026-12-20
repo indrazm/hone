@@ -11,9 +11,18 @@ import {
   spinner,
   text,
 } from "@clack/prompts";
-import { installRexPlugin } from "../install.ts";
-import { DEFAULT_CONFIG, getConfigPath, loadConfig, resolveApiKey, saveConfig } from "./config.ts";
-import { initDefaultModeFiles } from "./modes.ts";
+import {
+  DEFAULT_CONFIG,
+  PROVIDER_DEFAULT_ENV,
+  PROVIDER_DEFAULT_URL,
+  getConfigPath,
+  loadConfig,
+  looksLikeLiteralApiKey,
+  resolveApiKey,
+  saveConfig,
+} from "./config.ts";
+import { installRexPlugin } from "./install.ts";
+import { initDefaultModeFiles, listModes } from "./modes.ts";
 import type { EffortLevel, LlmProvider, PluginConfig, RewriteMode } from "./types.ts";
 
 function abortIfCancelled<T>(value: T | symbol): Exclude<T, symbol> {
@@ -25,23 +34,13 @@ function abortIfCancelled<T>(value: T | symbol): Exclude<T, symbol> {
   return value as Exclude<T, symbol>;
 }
 
-function defaultEnvFor(provider: LlmProvider): string {
-  if (provider === "anthropic") return "ANTHROPIC_API_KEY";
-
-  if (provider === "openai" || provider === "openai-compatible") return "OPENAI_API_KEY";
-
-  return "";
-}
-
-function defaultBaseUrlFor(provider: LlmProvider): string {
-  if (provider === "anthropic") return "https://api.anthropic.com";
-
-  if (provider === "openai") return "https://api.openai.com/v1";
-
-  if (provider === "openai-compatible") return "http://localhost:11434/v1";
-
-  return "";
-}
+const MODE_HINTS: Record<string, string> = {
+  balanced: "clear & compact structure",
+  concise: "tight bullets, minimal tokens",
+  thorough: "edge cases & verification",
+  debug: "root-cause debugging frame",
+  plan: "step-by-step plan before editing",
+};
 
 const MODEL_SUGGESTIONS: Record<
   Exclude<LlmProvider, "command">,
@@ -110,8 +109,8 @@ export async function runSetupWizard(): Promise<void> {
   );
 
   let model = current.llm.model;
-  let baseUrl = defaultBaseUrlFor(provider);
-  let apiKeyEnv = defaultEnvFor(provider);
+  let baseUrl = PROVIDER_DEFAULT_URL[provider];
+  let apiKeyEnv = PROVIDER_DEFAULT_ENV[provider];
   let apiKey: string | undefined;
   let command: string[] | undefined;
 
@@ -154,7 +153,7 @@ export async function runSetupWizard(): Promise<void> {
         initialValue:
           provider === current.llm.provider && current.llm.baseUrl
             ? current.llm.baseUrl
-            : defaultBaseUrlFor(provider),
+            : PROVIDER_DEFAULT_URL[provider],
       }),
     ).trim();
 
@@ -166,7 +165,7 @@ export async function runSetupWizard(): Promise<void> {
           {
             value: "env",
             label: "Environment variable (recommended)",
-            hint: defaultEnvFor(provider),
+            hint: PROVIDER_DEFAULT_ENV[provider],
           },
           {
             value: "direct",
@@ -178,9 +177,9 @@ export async function runSetupWizard(): Promise<void> {
     );
 
     if (authMode === "env") {
-      const fallbackEnv = defaultEnvFor(provider);
+      const fallbackEnv = PROVIDER_DEFAULT_ENV[provider];
       const currentEnvIsLiteral =
-        Boolean(current.llm.apiKeyEnv) && /^(sk-|AIza|key-)/.test(current.llm.apiKeyEnv);
+        Boolean(current.llm.apiKeyEnv) && looksLikeLiteralApiKey(current.llm.apiKeyEnv);
       apiKeyEnv = abortIfCancelled(
         await text({
           message: "Environment variable name",
@@ -199,7 +198,7 @@ export async function runSetupWizard(): Promise<void> {
         }),
       ).trim();
       apiKey = enteredKey || current.llm.apiKey;
-      apiKeyEnv = defaultEnvFor(provider);
+      apiKeyEnv = PROVIDER_DEFAULT_ENV[provider];
     }
   }
 
@@ -215,17 +214,20 @@ export async function runSetupWizard(): Promise<void> {
     }),
   );
 
+  const availableModes = listModes();
+  const modeOptions = availableModes.map((entry) => ({
+    value: entry.name,
+    label: entry.name,
+    hint: entry.source === "file" ? "custom mode file" : MODE_HINTS[entry.name],
+  }));
+
   const defaultMode = abortIfCancelled(
     await select<RewriteMode>({
       message: "Choose default rewrite mode",
-      initialValue: current.defaultMode,
-      options: [
-        { value: "balanced", label: "balanced", hint: "clear & compact structure" },
-        { value: "concise", label: "concise", hint: "tight bullets, minimal tokens" },
-        { value: "thorough", label: "thorough", hint: "edge cases & verification" },
-        { value: "debug", label: "debug", hint: "root-cause debugging frame" },
-        { value: "plan", label: "plan", hint: "step-by-step plan before editing" },
-      ],
+      initialValue: availableModes.some((entry) => entry.name === current.defaultMode)
+        ? current.defaultMode
+        : "balanced",
+      options: modeOptions,
     }),
   );
 
@@ -284,13 +286,18 @@ export async function runSetupWizard(): Promise<void> {
     log.warn(`${apiKeyEnv || "API key"} is not currently set in your environment.`);
   }
 
+  const docFilesLabel =
+    config.projectDocFiles && config.projectDocFiles.length > 0
+      ? config.projectDocFiles.join(", ")
+      : "enabled";
+
   note(
     [
       `Config:   ${configPath}`,
       `Modes:    ${modeFiles.dir}`,
       `Provider: ${provider} (${model}, effort: ${effort})`,
       `Mode:     ${defaultMode}`,
-      `Docs:     ${includeProjectDocs ? "AGENTS.md, README.md" : "disabled"}`,
+      `Docs:     ${includeProjectDocs ? docFilesLabel : "disabled"}`,
       `Rex:      ${rexMessage}`,
       `Keybind:  Option + Space (or run \`rephrase run\` on ⌥⌥)`,
     ].join("\n"),
@@ -303,7 +310,7 @@ export async function runSetupWizard(): Promise<void> {
 export function printConfigSummary(config = loadConfig()): void {
   const apiKeyPresent = Boolean(resolveApiKey(config));
   const redactedEnv =
-    config.llm.apiKeyEnv && /^(sk-|AIza|key-)/.test(config.llm.apiKeyEnv)
+    config.llm.apiKeyEnv && looksLikeLiteralApiKey(config.llm.apiKeyEnv)
       ? "[REDACTED_LITERAL_KEY]"
       : config.llm.apiKeyEnv;
   console.log(
