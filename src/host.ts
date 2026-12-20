@@ -1,4 +1,5 @@
-import type { AgentId, TerminalSnapshot } from "./types.ts";
+import { debugLog } from "./log.ts";
+import type { AgentId, TerminalInputModeResponse, TerminalSnapshot } from "./types.ts";
 
 export type HostId = "rex" | "herdr";
 
@@ -32,4 +33,44 @@ export interface TerminalHost {
     clear?: boolean;
     submit?: boolean;
   }): Promise<HostWriteResult>;
+}
+
+export const LOADING_INDICATOR_TEXT = "⏳ Improving...";
+
+export function isPasswordPrompt(inputMode: TerminalInputModeResponse | null | undefined): boolean {
+  return Boolean(inputMode && inputMode.echo === false && inputMode.canonical !== false);
+}
+
+export async function createLoadingIndicator(options: {
+  scope: string;
+  originalDraft: string;
+  write: (text: string) => Promise<void>;
+}): Promise<LoadingIndicator> {
+  let stopped = false;
+
+  try {
+    await options.write(LOADING_INDICATOR_TEXT);
+  } catch (err) {
+    debugLog(options.scope, "Failed to display loading indicator", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  return {
+    async stop(outcome?: "success" | "error") {
+      if (stopped) return;
+
+      stopped = true;
+
+      if (outcome === "error") {
+        try {
+          await options.write(options.originalDraft);
+        } catch (err) {
+          debugLog(options.scope, "Failed to restore original draft after error", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    },
+  };
 }

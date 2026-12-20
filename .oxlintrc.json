@@ -25,6 +25,7 @@
             "name": "core",
             "files": [
               "src/config.ts",
+              "src/log.ts",
               "src/modes.ts",
               "src/tokens.ts",
               "src/project-context.ts",

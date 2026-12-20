@@ -2,7 +2,14 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
-import type { HostWriteResult, LoadingIndicator, TerminalHost } from "./host.ts";
+import {
+  type HostWriteResult,
+  type LoadingIndicator,
+  type TerminalHost,
+  createLoadingIndicator,
+  isPasswordPrompt,
+} from "./host.ts";
+import { debugLog } from "./log.ts";
 import { runProcess } from "./process.ts";
 import type {
   AgentId,
@@ -11,6 +18,8 @@ import type {
   TerminalProcessResponse,
   TerminalSnapshot,
 } from "./types.ts";
+
+export { isPasswordPrompt };
 
 interface RexTarget {
   sessionId?: string;
@@ -46,16 +55,39 @@ function runRex(args: string[]): Promise<string> {
   return runProcess([resolveRexBinary(), ...args]);
 }
 
-async function callBlockMethod<T>(
+export async function callBlockMethod<T>(
   method: string,
   target: RexTarget,
   args: Record<string, unknown> = {},
+  exec: (cmdArgs: string[]) => Promise<string> = runRex,
 ): Promise<T | null> {
   if (!target.blockId) return null;
 
+  const shortName = method.replace(/^com\.superlogical\.terminal\./, "");
+  const blockArgs = ["block", "call", "-b", target.blockId];
+
+  if (target.sessionId && target.sessionId !== target.blockId) {
+    blockArgs.push("-s", target.sessionId);
+  }
+
+  blockArgs.push(shortName, JSON.stringify(args));
+
+  try {
+    const out = await exec(blockArgs);
+    return JSON.parse(out) as T;
+  } catch (err) {
+    debugLog("rex", "rex block call failed; falling back to rex api call", {
+      method: shortName,
+      blockId: target.blockId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   const cmdArgs = ["api", "call"];
 
-  if (target.sessionId) cmdArgs.push("-s", target.sessionId);
+  if (target.sessionId && target.sessionId !== target.blockId) {
+    cmdArgs.push("-s", target.sessionId);
+  }
 
   const payload: Record<string, unknown> = {
     block_id: target.blockId,
@@ -65,9 +97,14 @@ async function callBlockMethod<T>(
   cmdArgs.push(method, JSON.stringify(payload));
 
   try {
-    const out = await runRex(cmdArgs);
+    const out = await exec(cmdArgs);
     return JSON.parse(out) as T;
-  } catch {
+  } catch (err) {
+    debugLog("rex", "rex api call failed", {
+      method,
+      blockId: target.blockId,
+      error: err instanceof Error ? err.message : String(err),
+    });
     return null;
   }
 }
@@ -88,21 +125,17 @@ export function normalizeTerminalPwd(raw: string | undefined): string | undefine
   return trimmed;
 }
 
-export function isPasswordPrompt(inputMode: TerminalInputModeResponse | null | undefined): boolean {
-  return Boolean(inputMode && inputMode.echo === false && inputMode.canonical !== false);
-}
-
 export async function resolveFocusedTarget(explicit?: RexTarget): Promise<RexTarget> {
   if (explicit?.blockId) {
     return {
-      sessionId: explicit.sessionId || explicit.blockId,
+      sessionId: explicit.sessionId,
       blockId: explicit.blockId,
     };
   }
 
-  const sessionFlag = explicit?.sessionId ? ["-s", explicit.sessionId] : [];
+  const sessionArgs = explicit?.sessionId ? [explicit.sessionId] : [];
   try {
-    const raw = await runRex(["session", "inspect", ...sessionFlag, "--json"]);
+    const raw = await runRex(["session", "inspect", ...sessionArgs, "--json"]);
     const data = JSON.parse(raw) as {
       session_id?: string;
       active_window_id?: string;
@@ -240,41 +273,22 @@ export async function startLoadingIndicator(options: {
   bracketedPaste: boolean;
 }): Promise<LoadingIndicator> {
   const { target, agent, originalDraft, bracketedPaste } = options;
-  let stopped = false;
 
-  try {
-    await writeTerminalPayload(
-      target,
-      formatInjectionPayload("⏳ Improving...", {
-        agent,
-        clear: true,
-        bracketedPaste,
-        submit: false,
-      }),
-    );
-  } catch {}
-
-  return {
-    async stop(outcome?: "success" | "error") {
-      if (stopped) return;
-
-      stopped = true;
-
-      if (outcome === "error") {
-        try {
-          await writeTerminalPayload(
-            target,
-            formatInjectionPayload(originalDraft, {
-              agent,
-              clear: true,
-              bracketedPaste,
-              submit: false,
-            }),
-          );
-        } catch {}
-      }
+  return createLoadingIndicator({
+    scope: "rex",
+    originalDraft,
+    write: async (text) => {
+      await writeTerminalPayload(
+        target,
+        formatInjectionPayload(text, {
+          agent,
+          clear: true,
+          bracketedPaste,
+          submit: false,
+        }),
+      );
     },
-  };
+  });
 }
 
 export async function writeToSnapshot(

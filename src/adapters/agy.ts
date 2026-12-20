@@ -3,6 +3,7 @@ import {
   defaultClearSequence,
   extractDividerOrTail,
   getProcessSignals,
+  getTailText,
   splitLines,
 } from "./helpers.ts";
 
@@ -24,7 +25,7 @@ export const agyAdapter: AgentAdapter = {
       score += 0.9;
     }
 
-    const tail = splitLines(snapshot.screenText).slice(-14).join("\n");
+    const tail = getTailText(snapshot.screenText, 14);
 
     if (/antigravity|\bagy\b/i.test(tail)) score += 0.12;
 

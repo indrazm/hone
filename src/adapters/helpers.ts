@@ -37,6 +37,10 @@ export function splitLines(screenText: string): string[] {
   return lines;
 }
 
+export function getTailText(screenText: string, maxLines: number): string {
+  return splitLines(screenText).slice(-maxLines).join("\n");
+}
+
 export function isDividerLine(line: string): boolean {
   const trimmed = line.trim();
 

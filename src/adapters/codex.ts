@@ -5,6 +5,7 @@ import {
   extractContextBefore,
   extractDividerOrTail,
   getProcessSignals,
+  getTailText,
   splitLines,
 } from "./helpers.ts";
 
@@ -22,7 +23,7 @@ export const codexAdapter: AgentAdapter = {
       score += 0.85;
     }
 
-    const tail = splitLines(snapshot.screenText).slice(-14).join("\n");
+    const tail = getTailText(snapshot.screenText, 14);
 
     if (/context left|openai codex|›\s/i.test(tail)) score += 0.12;
 
