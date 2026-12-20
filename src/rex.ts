@@ -1,0 +1,324 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { getAdapter } from "./adapters/index.ts";
+import type {
+  AgentId,
+  TerminalInputModeResponse,
+  TerminalModesResponse,
+  TerminalProcessResponse,
+  TerminalSnapshot,
+} from "./types.ts";
+
+interface RexTarget {
+  sessionId?: string;
+  blockId?: string;
+}
+
+function resolveRexBinary(): string {
+  const override = process.env.REX_BIN?.trim();
+
+  if (override && existsSync(override)) return override;
+
+  const fromPath = Bun.which("rex");
+
+  if (fromPath) return fromPath;
+
+  const candidates = [
+    join(
+      homedir(),
+      "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
+    ),
+    "/opt/homebrew/bin/rex",
+    "/usr/local/bin/rex",
+    join(homedir(), ".local/bin/rex"),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+
+  return "rex";
+}
+
+async function runRex(args: string[]): Promise<string> {
+  const proc = Bun.spawn([resolveRexBinary(), ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+
+  if (exitCode !== 0) {
+    throw new Error(
+      `rex ${args.join(" ")} failed (${exitCode}): ${stderr.trim() || stdout.trim()}`,
+    );
+  }
+
+  return stdout;
+}
+
+async function callBlockMethod<T>(
+  method: string,
+  target: RexTarget,
+  args: Record<string, unknown> = {},
+): Promise<T | null> {
+  if (!target.blockId) return null;
+
+  const cmdArgs = ["api", "call", "block.method"];
+
+  if (target.sessionId) cmdArgs.push("-s", target.sessionId);
+
+  const payload: Record<string, unknown> = {
+    block_id: target.blockId,
+    method,
+    args,
+  };
+
+  if (target.sessionId) payload.session_id = target.sessionId;
+
+  cmdArgs.push("--input", JSON.stringify(payload));
+
+  try {
+    const out = await runRex(cmdArgs);
+    return JSON.parse(out) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveFocusedTarget(explicit?: RexTarget): Promise<RexTarget> {
+  if (explicit?.blockId) {
+    return {
+      sessionId: explicit.sessionId || explicit.blockId,
+      blockId: explicit.blockId,
+    };
+  }
+
+  const sessionFlag = explicit?.sessionId ? ["-s", explicit.sessionId] : [];
+  try {
+    const raw = await runRex(["session", "inspect", ...sessionFlag, "--json"]);
+    const data = JSON.parse(raw) as {
+      session_id?: string;
+      active_window_id?: string;
+      windows?: Array<{ window_id?: string; focused_block_id?: string }>;
+    };
+    const active = data.windows?.find((w) => w.window_id === data.active_window_id);
+    const blockId = active?.focused_block_id || process.env.REX_BLOCK;
+    return {
+      sessionId: explicit?.sessionId || data.session_id || blockId,
+      blockId,
+    };
+  } catch {
+    const blockId = process.env.REX_BLOCK;
+    return {
+      sessionId: explicit?.sessionId || blockId,
+      blockId,
+    };
+  }
+}
+
+export async function captureSnapshot(explicit?: RexTarget): Promise<TerminalSnapshot> {
+  const target = await resolveFocusedTarget(explicit);
+
+  if (!target.blockId) {
+    throw new Error(
+      "Could not determine target Rex block. Pass --block BLOCK_ID or run inside Rex.",
+    );
+  }
+
+  const [formatRes, processRes, modesRes, inputModeRes, pwdRes, titleRes, statusRes] =
+    await Promise.all([
+      callBlockMethod<{ content?: string }>("com.superlogical.terminal.format", target, {
+        format: "text",
+        trim: true,
+        unwrap: true,
+      }),
+      callBlockMethod<TerminalProcessResponse>("com.superlogical.terminal.process", target),
+      callBlockMethod<TerminalModesResponse>("com.superlogical.terminal.modes", target),
+      callBlockMethod<TerminalInputModeResponse>("com.superlogical.terminal.input_mode", target),
+      callBlockMethod<{ pwd?: string }>("com.superlogical.terminal.pwd", target),
+      callBlockMethod<{ title?: string }>("com.superlogical.terminal.title", target),
+      callBlockMethod<{ statuses?: Array<{ state?: string }> }>(
+        "com.superlogical.terminal.program_status",
+        target,
+      ),
+    ]);
+
+  let screenText = formatRes?.content ?? "";
+
+  if (!screenText) {
+    const captureArgs = ["capture", "-b", target.blockId, "--trim"];
+
+    if (target.sessionId) captureArgs.push("-s", target.sessionId);
+
+    screenText = await runRex(captureArgs);
+  }
+
+  return {
+    sessionId: target.sessionId,
+    blockId: target.blockId,
+    title: titleRes?.title,
+    pwd: pwdRes?.pwd || processRes?.foreground?.cwd,
+    screenText,
+    process: processRes,
+    modes: modesRes,
+    inputMode: inputModeRes,
+    programStatus: statusRes?.statuses?.[0]?.state ?? null,
+  };
+}
+
+export function isBracketedPasteEnabled(snapshot: TerminalSnapshot): boolean {
+  const modes = snapshot.modes?.modes;
+
+  if (!modes) return false;
+
+  return modes.some((m) => (m.name === "bracketed_paste" || m.number === 2004) && m.set);
+}
+
+export function formatInjectionPayload(
+  text: string,
+  options: {
+    agent: AgentId;
+    clear: boolean;
+    bracketedPaste: boolean;
+    submit: boolean;
+  },
+): string {
+  const parts: string[] = [];
+
+  if (options.clear) {
+    parts.push(getAdapter(options.agent).clearSequence().bytes);
+  }
+
+  if (options.bracketedPaste && text.includes("\n")) {
+    parts.push(`\u001b[200~${text}\u001b[201~`);
+  } else {
+    parts.push(text);
+  }
+
+  if (options.submit) {
+    parts.push("\r");
+  }
+
+  return parts.join("");
+}
+
+export interface LoadingIndicator {
+  stop(outcome?: "success" | "error"): Promise<void>;
+}
+
+export async function startLoadingIndicator(options: {
+  target: RexTarget;
+  agent: AgentId;
+  originalDraft: string;
+  bracketedPaste: boolean;
+}): Promise<LoadingIndicator> {
+  const { target, agent, originalDraft, bracketedPaste } = options;
+  let stopped = false;
+
+  const writeRaw = async (data: string) => {
+    const res = await callBlockMethod<{ bytes_written?: number }>(
+      "com.superlogical.terminal.write",
+      target,
+      { data },
+    );
+
+    if (!res && target.blockId) {
+      const sendArgs = ["send", "-b", target.blockId];
+
+      if (target.sessionId) sendArgs.push("-s", target.sessionId);
+
+      sendArgs.push(data);
+      await runRex(sendArgs);
+    }
+  };
+
+  try {
+    await writeRaw(
+      formatInjectionPayload("⏳ Improving...", {
+        agent,
+        clear: true,
+        bracketedPaste,
+        submit: false,
+      }),
+    );
+  } catch {}
+
+  return {
+    async stop(outcome?: "success" | "error") {
+      if (stopped) return;
+
+      stopped = true;
+
+      if (outcome === "error") {
+        try {
+          await writeRaw(
+            formatInjectionPayload(originalDraft, {
+              agent,
+              clear: true,
+              bracketedPaste,
+              submit: false,
+            }),
+          );
+        } catch {}
+      }
+    },
+  };
+}
+
+export async function injectText(options: {
+  target?: RexTarget;
+  text: string;
+  agent: AgentId;
+  clear?: boolean;
+  submit?: boolean;
+}): Promise<{ blockId: string; bracketedPaste: boolean; bytesWritten: number }> {
+  const snapshot = await captureSnapshot(options.target);
+
+  if (snapshot.inputMode && snapshot.inputMode.echo === false) {
+    throw new Error("Refusing to inject text into a no-echo (password/secret) terminal prompt.");
+  }
+
+  const bracketedPaste = isBracketedPasteEnabled(snapshot);
+  const payload = formatInjectionPayload(options.text, {
+    agent: options.agent,
+    clear: options.clear !== false,
+    bracketedPaste,
+    submit: options.submit === true,
+  });
+
+  const target: RexTarget = {
+    sessionId: snapshot.sessionId,
+    blockId: snapshot.blockId,
+  };
+
+  const res = await callBlockMethod<{ bytes_written?: number }>(
+    "com.superlogical.terminal.write",
+    target,
+    { data: payload },
+  );
+
+  if (res && typeof res.bytes_written === "number") {
+    return {
+      blockId: snapshot.blockId!,
+      bracketedPaste,
+      bytesWritten: res.bytes_written,
+    };
+  }
+
+  const sendArgs = ["send", "-b", snapshot.blockId!];
+
+  if (snapshot.sessionId) sendArgs.push("-s", snapshot.sessionId);
+
+  sendArgs.push(payload);
+  await runRex(sendArgs);
+
+  return {
+    blockId: snapshot.blockId!,
+    bracketedPaste,
+    bytesWritten: Buffer.byteLength(payload, "utf8"),
+  };
+}

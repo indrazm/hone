@@ -1,0 +1,216 @@
+import { createAnthropic } from "@anvia/anthropic";
+import { createOpenAI, createOpenAICompatible } from "@anvia/openai";
+import { generateCompletion, type CompletionModel } from "@anvia/core/completion";
+import { resolveApiKey } from "./config.ts";
+import { loadProjectDocs } from "./project-context.ts";
+import { ensurePreservedTokens, extractPreservedTokens } from "./tokens.ts";
+import type {
+  AgentId,
+  PluginConfig,
+  RewriteMode,
+  RewriteRequest,
+  RewriteResponse,
+} from "./types.ts";
+
+const MODE_INSTRUCTIONS: Record<RewriteMode, string> = {
+  balanced:
+    "Produce a clear, structured, actionable prompt that keeps the user's intent concise without unnecessary bloat.",
+  concise: "Produce a tight, minimal structured prompt. Use short bullet points and remove fluff.",
+  thorough:
+    "Produce a comprehensive structured prompt including edge cases, constraints, and explicit verification steps.",
+  debug:
+    "Frame the prompt as a root-cause debugging request: observed behavior, expected behavior, relevant context, and verification steps.",
+  plan: "Frame the prompt as a planning request: ask for a concrete step-by-step plan, risks/trade-offs, and files to change before editing.",
+};
+
+export function buildSystemPrompt(mode: RewriteMode, agent: AgentId): string {
+  return [
+    "You are an expert prompt engineer rewriting rough terminal developer input into a clear, structured prompt for a coding agent.",
+    `Target coding agent: ${agent}.`,
+    MODE_INSTRUCTIONS[mode],
+    "Rules:",
+    "- Preserve every literal file path, symbol name, CLI command, error message, branch name, and URL verbatim.",
+    "- Preserve every @mention token (e.g. @src/app.ts, @dir/) and every pasted file/image/text chip (e.g. [Image #1], [Pasted text #1 +12 lines], [File ...]) and any leading /command verbatim.",
+    "- Do NOT invent facts, file paths, or requirements that are not supported by the draft or terminal context.",
+    "- Output ONLY the rewritten prompt text with no preamble, markdown code fence wrapper, or commentary.",
+    "- Keep sections compact using plain markdown headings or bold labels only when helpful (e.g. Goal, Context, Constraints, Done When).",
+  ].join("\n");
+}
+
+export function buildUserPrompt(request: RewriteRequest, projectDocsFormatted?: string): string {
+  const parts: string[] = [];
+
+  if (request.pwd) {
+    parts.push(`Working directory: ${request.pwd}`);
+  }
+
+  if (projectDocsFormatted?.trim()) {
+    parts.push(`Project docs:\n${projectDocsFormatted.trim()}`);
+  }
+
+  if (request.context?.trim()) {
+    parts.push(`Recent terminal context:\n${request.context.trim()}`);
+  }
+
+  const preserved = extractPreservedTokens(request.draft);
+
+  if (preserved.length > 0) {
+    parts.push(`Tokens to preserve verbatim:\n${preserved.join(" ")}`);
+  }
+
+  parts.push(`User draft prompt:\n${request.draft.trim()}`);
+  parts.push("Rewrite the user draft prompt into a structured prompt.");
+
+  return parts.join("\n\n");
+}
+
+function createModelFromConfig(config: PluginConfig): CompletionModel {
+  const { provider, model, baseUrl } = config.llm;
+  const apiKey = resolveApiKey(config);
+
+  if (provider === "anthropic") {
+    if (!apiKey) {
+      throw new Error(
+        `Missing API key. Set ${config.llm.apiKeyEnv || "ANTHROPIC_API_KEY"} in your environment.`,
+      );
+    }
+
+    const anthropic = createAnthropic({
+      apiKey,
+      baseUrl: baseUrl || undefined,
+    });
+    return anthropic(model) as CompletionModel;
+  }
+
+  if (provider === "openai") {
+    if (!apiKey) {
+      throw new Error(
+        `Missing API key. Set ${config.llm.apiKeyEnv || "OPENAI_API_KEY"} in your environment.`,
+      );
+    }
+
+    const openai = createOpenAI({
+      apiKey,
+      baseUrl: baseUrl || undefined,
+    });
+    return openai(model) as CompletionModel;
+  }
+
+  if (provider === "openai-compatible") {
+    const compat = createOpenAICompatible({
+      name: "openai-compatible",
+      apiKey: apiKey || "local",
+      baseUrl: baseUrl || "http://localhost:11434/v1",
+    });
+    return compat(model) as CompletionModel;
+  }
+
+  throw new Error(`Unsupported Anvia provider: ${provider}`);
+}
+
+function supportsReasoningEffort(model: CompletionModel): boolean {
+  const controls = model.controls as Record<string, unknown> | undefined;
+  return Boolean(controls && "reasoningEffort" in controls);
+}
+
+async function runCustomCommand(
+  command: string[],
+  systemPrompt: string,
+  userPrompt: string,
+  timeoutMs: number,
+): Promise<string> {
+  if (command.length === 0) {
+    throw new Error("llm.command must be a non-empty array when provider is 'command'.");
+  }
+
+  const proc = Bun.spawn(command, {
+    stdin: new TextEncoder().encode(`${systemPrompt}\n\n${userPrompt}`),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  const timer = setTimeout(() => proc.kill(), timeoutMs);
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+
+    if (exitCode !== 0) {
+      throw new Error(`Custom LLM command failed (${exitCode}): ${stderr.trim()}`);
+    }
+
+    return stdout.trim();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function rewritePrompt(
+  request: RewriteRequest,
+  config: PluginConfig,
+): Promise<RewriteResponse> {
+  const draft = request.draft.trim();
+
+  if (!draft) {
+    throw new Error("Draft prompt is empty.");
+  }
+
+  const mode = request.mode ?? config.defaultMode;
+  const agent = request.agent ?? "generic";
+  const instructions = buildSystemPrompt(mode, agent);
+  const projectDocs =
+    config.includeProjectDocs === false
+      ? { docs: [], formatted: "" }
+      : loadProjectDocs(request.pwd, {
+          fileNames: config.projectDocFiles,
+          maxCharsPerFile: config.maxProjectDocChars,
+        });
+  const prompt = buildUserPrompt({ ...request, draft, mode, agent }, projectDocs.formatted);
+
+  let improved: string;
+
+  if (config.llm.provider === "command") {
+    improved = await runCustomCommand(
+      config.llm.command ?? [],
+      instructions,
+      prompt,
+      config.llm.timeoutMs,
+    );
+  } else {
+    const model = createModelFromConfig(config);
+    const useEffort = config.llm.sendEffortParam === true || supportsReasoningEffort(model);
+    const controls = useEffort ? { reasoningEffort: config.llm.effort } : undefined;
+
+    const result = await generateCompletion({
+      model,
+      instructions,
+      prompt,
+      maxTokens: config.llm.maxTokens,
+      temperature: useEffort ? undefined : config.llm.temperature,
+      controls,
+      abortSignal: AbortSignal.timeout(config.llm.timeoutMs),
+    });
+
+    improved = result.text.trim();
+  }
+
+  if (!improved) {
+    throw new Error("LLM returned an empty rewrite.");
+  }
+
+  const checked = ensurePreservedTokens(draft, improved);
+
+  return {
+    original: draft,
+    improved: checked.text,
+    agent,
+    mode,
+    provider: config.llm.provider,
+    model: config.llm.model,
+    effort: config.llm.effort,
+    preservedTokens: checked.tokens,
+    restoredTokens: checked.restored,
+  };
+}
