@@ -1,5 +1,11 @@
 import { existsSync } from "node:fs";
-import type { HostWriteResult, LoadingIndicator, TerminalHost } from "./host.ts";
+import {
+  type HostWriteResult,
+  type LoadingIndicator,
+  type TerminalHost,
+  createLoadingIndicator,
+} from "./host.ts";
+import { debugLog } from "./log.ts";
 import { runProcess } from "./process.ts";
 import type { AgentId, TerminalSnapshot } from "./types.ts";
 
@@ -89,7 +95,11 @@ export async function captureHerdrSnapshot(explicitTerminalId?: string): Promise
       title = info.title;
       program = info.program ?? info.command?.[0] ?? info.argv?.[0];
       programStatus = info.status ?? null;
-    } catch {
+    } catch (err) {
+      debugLog("herdr", "Failed to parse hc get JSON", {
+        terminalId,
+        error: err instanceof Error ? err.message : String(err),
+      });
       pwd = undefined;
     }
   }
@@ -113,17 +123,43 @@ export async function captureHerdrSnapshot(explicitTerminalId?: string): Promise
   };
 }
 
+function resolveClipboardCommand(): [string, string[]] {
+  if (process.platform === "darwin") return ["pbcopy", []];
+
+  if (Bun.which("wl-copy")) return ["wl-copy", []];
+
+  if (Bun.which("xclip")) return ["xclip", ["-selection", "clipboard"]];
+
+  throw new Error("No supported clipboard command found (expected pbcopy, wl-copy, or xclip).");
+}
+
+function getHerdrClearKeys(agent?: AgentId): string[] {
+  if (agent === "claude") {
+    const keys: string[] = [];
+
+    for (let i = 0; i < 40; i++) {
+      keys.push("ctrl+e", "ctrl+u", "backspace");
+    }
+
+    return keys;
+  }
+
+  return ["ctrl+e", "ctrl+u"];
+}
+
 export async function writeHerdrText(options: {
   paneId: string;
   text: string;
+  agent?: AgentId;
   clear?: boolean;
   submit?: boolean;
 }): Promise<HostWriteResult> {
   if (options.clear !== false) {
-    await runHc(["keys", options.paneId, "ctrl+e", "ctrl+u"]);
+    await runHc(["keys", options.paneId, ...getHerdrClearKeys(options.agent)]);
   }
 
-  await runCmd("pbcopy", [], options.text);
+  const [clipBin, clipArgs] = resolveClipboardCommand();
+  await runCmd(clipBin, clipArgs, options.text);
   await runHerdrApp(["do", "terminal.paste"]);
 
   if (options.submit) {
@@ -139,51 +175,38 @@ export async function writeHerdrText(options: {
 
 export async function startHerdrLoadingIndicator(options: {
   paneId: string;
+  agent?: AgentId;
   originalDraft: string;
 }): Promise<LoadingIndicator> {
-  let stopped = false;
-
-  try {
-    await writeHerdrText({
-      paneId: options.paneId,
-      text: "⏳ Improving...",
-      clear: true,
-      submit: false,
-    });
-  } catch {}
-
-  return {
-    async stop(outcome?: "success" | "error") {
-      if (stopped) return;
-
-      stopped = true;
-
-      if (outcome === "error") {
-        try {
-          await writeHerdrText({
-            paneId: options.paneId,
-            text: options.originalDraft,
-            clear: true,
-            submit: false,
-          });
-        } catch {}
-      }
+  return createLoadingIndicator({
+    scope: "herdr",
+    originalDraft: options.originalDraft,
+    write: async (text) => {
+      await writeHerdrText({
+        paneId: options.paneId,
+        text,
+        agent: options.agent,
+        clear: true,
+        submit: false,
+      });
     },
-  };
+  });
 }
 
 export const herdrHost: TerminalHost = {
   id: "herdr",
   captureSnapshot: (target) => captureHerdrSnapshot(target?.blockId),
-  startLoadingIndicator: ({ snapshot, originalDraft }) =>
+  startLoadingIndicator: ({ snapshot, agent, originalDraft }) =>
     startHerdrLoadingIndicator({
       paneId: snapshot.blockId!,
+      agent,
       originalDraft,
     }),
-  writeText: ({ snapshot, text, clear, submit }) =>
+  writeText: ({ snapshot, text, agent, clear, submit }) =>
     writeHerdrText({
       paneId: snapshot.blockId!,
       text,
+      agent,
       clear,
       submit,
     }),

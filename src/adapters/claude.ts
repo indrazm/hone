@@ -1,12 +1,9 @@
 import type { AgentAdapter, ExtractOptions, TerminalSnapshot } from "../types.ts";
-import {
-  defaultClearSequence,
-  extractDividerOrTail,
-  getProcessSignals,
-  splitLines,
-} from "./helpers.ts";
+import { extractDividerOrTail, getProcessSignals, getTailText, splitLines } from "./helpers.ts";
 
 const PROMPT_MARKER = /^\s*[❯>]\s?/;
+
+export const CLAUDE_CLEAR_BYTES = "\u0005\u0015\u007f".repeat(80);
 
 export const claudeAdapter: AgentAdapter = {
   id: "claude",
@@ -20,7 +17,7 @@ export const claudeAdapter: AgentAdapter = {
       score += 0.85;
     }
 
-    const tail = splitLines(snapshot.screenText).slice(-12).join("\n");
+    const tail = getTailText(snapshot.screenText, 12);
 
     if (/[❯>]\s/.test(tail) && /───/.test(tail)) score += 0.1;
 
@@ -43,5 +40,8 @@ export const claudeAdapter: AgentAdapter = {
     });
   },
 
-  clearSequence: defaultClearSequence,
+  clearSequence: () => ({
+    bytes: CLAUDE_CLEAR_BYTES,
+    description: "Ctrl+E, Ctrl+U, Backspace x80 (clear every wrapped line)",
+  }),
 };

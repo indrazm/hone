@@ -3,6 +3,7 @@ import {
   defaultClearSequence,
   extractDividerOrTail,
   getProcessSignals,
+  getTailText,
   splitLines,
 } from "./helpers.ts";
 
@@ -27,7 +28,7 @@ export const piAdapter: AgentAdapter = {
       score += 0.85;
     }
 
-    const tail = splitLines(snapshot.screenText).slice(-12).join("\n");
+    const tail = getTailText(snapshot.screenText, 12);
 
     if (/pi-coding-agent|thinking:\s*(off|minimal|low|medium|high)/i.test(tail)) {
       score += 0.15;

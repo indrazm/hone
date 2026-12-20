@@ -1,19 +1,19 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_ADAPTERS, extractDraft, isAgentId } from "./adapters/index.ts";
 import { loadConfig, writeDefaultConfig } from "./config.ts";
 import { herdrHost } from "./herdr.ts";
-import type { HostId, TerminalHost } from "./host.ts";
+import { type HostId, type HostTarget, type TerminalHost, isPasswordPrompt } from "./host.ts";
 import { installRexPlugin } from "./install.ts";
 import { getModesDir, initDefaultModeFiles, listModes } from "./modes.ts";
-import { isPasswordPrompt, rexHost } from "./rex.ts";
+import { rexHost } from "./rex.ts";
 import { rewritePrompt } from "./rewrite.ts";
+import type { AgentId, PluginConfig, RewriteMode } from "./types.ts";
 import { upgradeSelf } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
 import { printConfigSummary, runSetupWizard } from "./wizard.ts";
-import type { AgentId, RewriteMode } from "./types.ts";
 
 interface ParsedArgs {
   command: string;
@@ -138,6 +138,33 @@ function parseAgentFlag(raw: string | undefined): AgentId | undefined {
   );
 }
 
+function writeTapStateAtomic(stateFile: string, lastTap: number): void {
+  const tmpFile = `${stateFile}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpFile, JSON.stringify({ lastTap }), "utf8");
+  renameSync(tmpFile, stateFile);
+}
+
+async function captureAndExtract(
+  host: TerminalHost,
+  target: HostTarget,
+  config: PluginConfig,
+  agentFlag: AgentId | undefined,
+  options?: { blockPasswordPrompt?: boolean },
+) {
+  const snapshot = await host.captureSnapshot(target);
+
+  if (options?.blockPasswordPrompt && isPasswordPrompt(snapshot.inputMode)) {
+    throw new Error("Refusing to read input from a no-echo (password/secret) terminal prompt.");
+  }
+
+  const extracted = extractDraft(snapshot, agentFlag, {
+    contextLines: config.contextLines,
+    maxContextChars: config.maxContextChars,
+  });
+
+  return { snapshot, extracted };
+}
+
 async function main(): Promise<void> {
   const { command, subcommand, flags } = parseArgs(process.argv.slice(2));
 
@@ -233,7 +260,7 @@ async function main(): Promise<void> {
     }
 
     if (now - lastTap <= windowMs) {
-      writeFileSync(stateFile, JSON.stringify({ lastTap: 0 }), "utf8");
+      writeTapStateAtomic(stateFile, 0);
       const runArgs = [process.execPath];
       const entry = process.argv[1];
 
@@ -264,22 +291,15 @@ async function main(): Promise<void> {
       return;
     }
 
-    writeFileSync(stateFile, JSON.stringify({ lastTap: now }), "utf8");
+    writeTapStateAtomic(stateFile, now);
     console.log(JSON.stringify({ triggered: false }));
     return;
   }
 
   if (command === "run") {
     const config = loadConfig();
-    const snapshot = await host.captureSnapshot(target);
-
-    if (isPasswordPrompt(snapshot.inputMode)) {
-      throw new Error("Refusing to read input from a no-echo (password/secret) terminal prompt.");
-    }
-
-    const extracted = extractDraft(snapshot, agentFlag, {
-      contextLines: config.contextLines,
-      maxContextChars: config.maxContextChars,
+    const { snapshot, extracted } = await captureAndExtract(host, target, config, agentFlag, {
+      blockPasswordPrompt: true,
     });
     const agent: AgentId = agentFlag ?? extracted.agent;
     const draft = strFlag(flags, "draft") ?? extracted.draft;
@@ -325,11 +345,7 @@ async function main(): Promise<void> {
 
   if (command === "inspect") {
     const config = loadConfig();
-    const snapshot = await host.captureSnapshot(target);
-    const extracted = extractDraft(snapshot, agentFlag, {
-      contextLines: config.contextLines,
-      maxContextChars: config.maxContextChars,
-    });
+    const { snapshot, extracted } = await captureAndExtract(host, target, config, agentFlag);
     console.log(
       JSON.stringify(
         {
@@ -390,15 +406,8 @@ async function main(): Promise<void> {
     let draft = explicitDraft ?? "";
 
     if (!explicitDraft || !agentFlag) {
-      const snapshot = await host.captureSnapshot(target);
-
-      if (isPasswordPrompt(snapshot.inputMode)) {
-        throw new Error("Refusing to read input from a no-echo (password/secret) terminal prompt.");
-      }
-
-      const extracted = extractDraft(snapshot, agentFlag, {
-        contextLines: config.contextLines,
-        maxContextChars: config.maxContextChars,
+      const { snapshot, extracted } = await captureAndExtract(host, target, config, agentFlag, {
+        blockPasswordPrompt: true,
       });
       agent = agentFlag ?? extracted.agent;
       context = extracted.context;

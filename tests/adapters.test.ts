@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { CLAUDE_CLEAR_BYTES } from "../src/adapters/claude.ts";
 import { detectAgent, extractDraft } from "../src/adapters/index.ts";
 import { formatInjectionPayload } from "../src/rex.ts";
 import type { TerminalSnapshot } from "../src/types.ts";
@@ -139,7 +140,7 @@ describe("formatInjectionPayload", () => {
       bracketedPaste: true,
       submit: false,
     });
-    expect(payload).toBe("\u0005\u0015\u001b[200~line 1\nline 2\u001b[201~");
+    expect(payload).toBe(`${CLAUDE_CLEAR_BYTES}\u001b[200~line 1\nline 2\u001b[201~`);
   });
 
   test("appends carriage return only when submit is true", () => {
