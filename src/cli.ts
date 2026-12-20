@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_ADAPTERS, extractDraft } from "./adapters/index.ts";
 import { loadConfig, writeDefaultConfig } from "./config.ts";
+import { captureHerdrSnapshot, writeHerdrText } from "./herdr.ts";
 import {
   captureSnapshot,
   injectText,
@@ -75,8 +76,9 @@ Usage:
   rephrase config [init]           Print resolved config or write defaults
 
 Flags:
-  --block ID        Target Rex block ID (defaults to focused block)
+  --block ID        Target Rex block ID or Herdr pane ID (defaults to focused)
   --session ID      Target Rex session ID
+  --host HOST       Terminal host override (rex|herdr, auto-detected by default)
   --agent ID        Override agent adapter (claude|codex|agy|pi|opencode|generic)
   --mode MODE       Rewrite mode (balanced|concise|thorough|debug|plan)
   --draft TEXT      Explicit draft text instead of screen extraction
@@ -95,6 +97,23 @@ function strFlag(flags: Record<string, string | boolean>, key: string): string |
 
 async function readStdin(): Promise<string> {
   return await new Response(Bun.stdin.stream()).text();
+}
+
+function detectHost(hostFlag: string | undefined): "rex" | "herdr" {
+  if (hostFlag === "herdr") return "herdr";
+
+  if (hostFlag === "rex") return "rex";
+
+  if (
+    process.env.HC_TERMINAL_ID ||
+    process.env.HERDR_APP_HOME ||
+    process.env.HERDR_ENV === "1" ||
+    process.env.HERDR_PANE_ID
+  ) {
+    return "herdr";
+  }
+
+  return "rex";
 }
 
 async function main(): Promise<void> {
@@ -140,6 +159,8 @@ async function main(): Promise<void> {
 
   const blockId = strFlag(flags, "block");
   const sessionId = strFlag(flags, "session");
+  const hostFlag = strFlag(flags, "host");
+  const host = detectHost(hostFlag);
   const agentFlag = strFlag(flags, "agent") as AgentId | undefined;
   const modeFlag = strFlag(flags, "mode") as RewriteMode | undefined;
 
@@ -202,7 +223,10 @@ async function main(): Promise<void> {
 
   if (command === "run") {
     const config = loadConfig();
-    const snapshot = await captureSnapshot({ blockId, sessionId });
+    const snapshot =
+      host === "herdr"
+        ? await captureHerdrSnapshot(blockId)
+        : await captureSnapshot({ blockId, sessionId });
 
     if (snapshot.inputMode && snapshot.inputMode.echo === false) {
       throw new Error("Refusing to read input from a no-echo (password/secret) terminal prompt.");
@@ -214,6 +238,42 @@ async function main(): Promise<void> {
 
     if (!draft.trim()) {
       throw new Error("No draft prompt detected.");
+    }
+
+    if (host === "herdr") {
+      const paneId = snapshot.blockId!;
+
+      try {
+        await writeHerdrText({ paneId, text: "⏳ Improving...", clear: true, submit: false });
+      } catch {
+        process.stderr.write("");
+      }
+
+      try {
+        const rewritten = await rewritePrompt(
+          {
+            draft,
+            context: extracted.context,
+            agent,
+            pwd: snapshot.pwd,
+            mode: modeFlag,
+          },
+          config,
+        );
+
+        const injected = await writeHerdrText({
+          paneId,
+          text: rewritten.improved,
+          clear: !flags["no-clear"],
+          submit: Boolean(flags.submit),
+        });
+
+        console.log(JSON.stringify({ host, ...rewritten, ...injected }, null, 2));
+        return;
+      } catch (err) {
+        await writeHerdrText({ paneId, text: draft, clear: true, submit: false }).catch(() => {});
+        throw err;
+      }
     }
 
     const indicator = await startLoadingIndicator({

@@ -230,7 +230,7 @@ export async function runSetupWizard(): Promise<void> {
 
   const includeProjectDocs = abortIfCancelled(
     await confirm({
-      message: "Auto-include AGENTS.md and README.md from the repo?",
+      message: "Auto-include AGENTS.md and README.md from the repo? (optional, recommended)",
       initialValue: current.includeProjectDocs !== false,
     }),
   );

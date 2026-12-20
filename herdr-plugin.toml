@@ -1,0 +1,7 @@
+min_herdr_version = "0.9.0"
+name = "rephrase"
+id = "rephrase"
+
+[actions.rewrite]
+description = "Detect active agent input, rephrase it into a structured prompt, and replace the draft in place"
+run = "${HERDR_PLUGIN_DIR}/dist/rephrase run --host herdr"
