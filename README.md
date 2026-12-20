@@ -1,11 +1,12 @@
 # rephrase
 
-Rex plugin + Bun TypeScript CLI that detects terminal coding agent input and rewrites it into a structured prompt.
+Rex and Herdr plugin + Bun TypeScript CLI that detects terminal coding agent input and rewrites it into a structured prompt.
 
 Powered by **`@anvia/core`**, **`@anvia/anthropic`**, and **`@anvia/openai`**.
 
 ## Features
 
+- **Terminal hosts:** supports **Rex** and **Herdr** (auto-detected, or override with `--host rex|herdr`)
 - **Agent adapters:** `claude`, `codex`, `agy`, `pi`, `opencode`, plus `generic` fallback
 - **Token preservation:** keeps `@mentions`, `[Image #1]` / `[Pasted ...]` chips, and leading `/commands` verbatim
 - **Project context:** automatically loads `AGENTS.md` and `README.md` from the nearest repo root
@@ -43,6 +44,7 @@ rex config check && rex config reload
 ```
 
 Default keybind in Rex: **`Option + Space`** (`alt+space`).
+For Herdr, the plugin manifest is provided in [`herdr-plugin.toml`](./herdr-plugin.toml) (`rephrase run --host herdr`), and `rephrase run` automatically detects Herdr when run inside a Herdr pane.
 For double-tap Option (`⌥⌥`) on macOS via Karabiner-Elements or Hammerspoon, trigger:
 
 ```bash
@@ -59,7 +61,8 @@ rephrase setup               # runs interactive setup wizard
 rephrase install             # registers plugin in ~/.config/rex/init.lua
 rephrase upgrade [--check]   # checks for and installs the latest release
 rephrase version             # prints current version (--version / -v)
-rephrase run                 # detect, improve, and replace draft in place
+rephrase run                 # detect, improve, and replace draft in place (Rex or Herdr)
+rephrase run --host herdr    # force Herdr host (also supports --host rex)
 rephrase tap --window-ms 400 # double-tap gate that triggers 'run'
 rephrase inspect             # inspects focused Rex pane & extracts draft
 rephrase improve --mode plan # extracts and rewrites draft prompt
