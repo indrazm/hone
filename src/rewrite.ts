@@ -3,6 +3,7 @@ import { createOpenAI, createOpenAICompatible } from "@anvia/openai";
 import { generateCompletion, type CompletionModel } from "@anvia/core/completion";
 import { resolveApiKey } from "./config.ts";
 import { loadModePrompt } from "./modes.ts";
+import { runProcess } from "./process.ts";
 import { loadProjectDocs } from "./project-context.ts";
 import { ensurePreservedTokens, extractPreservedTokens } from "./tokens.ts";
 import type {
@@ -116,28 +117,12 @@ async function runCustomCommand(
     throw new Error("llm.command must be a non-empty array when provider is 'command'.");
   }
 
-  const proc = Bun.spawn(command, {
-    stdin: new TextEncoder().encode(`${systemPrompt}\n\n${userPrompt}`),
-    stdout: "pipe",
-    stderr: "pipe",
+  const stdout = await runProcess(command, {
+    stdinText: `${systemPrompt}\n\n${userPrompt}`,
+    timeoutMs,
   });
 
-  const timer = setTimeout(() => proc.kill(), timeoutMs);
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-
-    if (exitCode !== 0) {
-      throw new Error(`Custom LLM command failed (${exitCode}): ${stderr.trim()}`);
-    }
-
-    return stdout.trim();
-  } finally {
-    clearTimeout(timer);
-  }
+  return stdout.trim();
 }
 
 export async function rewritePrompt(

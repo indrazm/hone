@@ -1,6 +1,6 @@
-import type { AgentAdapter, TerminalSnapshot } from "../types.ts";
+import type { AgentAdapter, ExtractOptions, TerminalSnapshot } from "../types.ts";
 import {
-  DEFAULT_CLEAR_BYTES,
+  defaultClearSequence,
   extractContextBefore,
   isPlaceholderText,
   splitLines,
@@ -16,7 +16,7 @@ export const genericAdapter: AgentAdapter = {
     return 0.1;
   },
 
-  extract(snapshot: TerminalSnapshot) {
+  extract(snapshot: TerminalSnapshot, options?: ExtractOptions) {
     const lines = splitLines(snapshot.screenText);
     const minIndex = Math.max(0, lines.length - 10);
 
@@ -30,7 +30,7 @@ export const genericAdapter: AgentAdapter = {
           return {
             confidence: 0.4,
             draft,
-            context: extractContextBefore(lines, i),
+            context: extractContextBefore(lines, i, options),
             reason: "Extracted draft from generic terminal prompt marker.",
           };
         }
@@ -40,15 +40,10 @@ export const genericAdapter: AgentAdapter = {
     return {
       confidence: 0.1,
       draft: "",
-      context: extractContextBefore(lines, lines.length),
+      context: extractContextBefore(lines, lines.length, options),
       reason: "No prompt draft detected in generic fallback.",
     };
   },
 
-  clearSequence() {
-    return {
-      bytes: DEFAULT_CLEAR_BYTES,
-      description: "Ctrl+E, Ctrl+U (clear line)",
-    };
-  },
+  clearSequence: defaultClearSequence,
 };

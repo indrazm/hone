@@ -68,11 +68,16 @@ export interface ClearSequence {
   description: string;
 }
 
+export interface ExtractOptions {
+  contextLines?: number;
+  maxContextChars?: number;
+}
+
 export interface AgentAdapter {
   readonly id: AgentId;
   readonly displayName: string;
   detect(snapshot: TerminalSnapshot): number;
-  extract(snapshot: TerminalSnapshot): Omit<ExtractionResult, "agent">;
+  extract(snapshot: TerminalSnapshot, options?: ExtractOptions): Omit<ExtractionResult, "agent">;
   clearSequence(): ClearSequence;
 }
 

@@ -1,11 +1,11 @@
-import type { AgentAdapter, TerminalSnapshot } from "../types.ts";
+import type { AgentAdapter, ExtractOptions, TerminalSnapshot } from "../types.ts";
 import {
-  DEFAULT_CLEAR_BYTES,
-  extractBetweenBottomDividers,
+  defaultClearSequence,
+  extractBetweenBoxBorders,
   extractContextBefore,
+  extractDividerOrTail,
   extractPromptLines,
   getProcessSignals,
-  isBoxBorderLine,
   splitLines,
   stripBoxBorders,
 } from "./helpers.ts";
@@ -33,7 +33,7 @@ export const opencodeAdapter: AgentAdapter = {
     return Math.min(1, score);
   },
 
-  extract(snapshot: TerminalSnapshot) {
+  extract(snapshot: TerminalSnapshot, options?: ExtractOptions) {
     const lines = splitLines(snapshot.screenText);
 
     const minIndex = Math.max(0, lines.length - 18);
@@ -65,66 +65,36 @@ export const opencodeAdapter: AgentAdapter = {
       return {
         confidence: draft ? 0.88 : 0.65,
         draft,
-        context: extractContextBefore(lines, accentStart),
+        context: extractContextBefore(lines, accentStart, options),
         reason: draft
           ? "Extracted draft from OpenCode composer panel."
           : "Matched OpenCode composer panel (empty or placeholder).",
       };
     }
 
-    let bottomBorder = -1;
-    let topBorder = -1;
-    for (let i = lines.length - 1; i >= minIndex; i--) {
-      if (isBoxBorderLine(lines[i]!)) {
-        if (bottomBorder === -1) bottomBorder = i;
-        else {
-          topBorder = i;
-          break;
-        }
-      }
-    }
+    const boxed = extractBetweenBoxBorders(lines, PROMPT_MARKER, 18);
 
-    if (topBorder !== -1 && bottomBorder !== -1) {
-      const draft = extractPromptLines(lines.slice(topBorder + 1, bottomBorder), PROMPT_MARKER);
+    if (boxed.matched) {
       return {
-        confidence: draft ? 0.85 : 0.65,
-        draft,
-        context: extractContextBefore(lines, topBorder),
-        reason: draft
+        confidence: boxed.draft ? 0.85 : 0.65,
+        draft: boxed.draft,
+        context: extractContextBefore(lines, boxed.startIndex, options),
+        reason: boxed.draft
           ? "Extracted draft from OpenCode boxed composer."
           : "Matched OpenCode boxed composer (empty or placeholder).",
       };
     }
 
-    const region = extractBetweenBottomDividers(lines, PROMPT_MARKER, 20);
-
-    if (region.matched) {
-      return {
-        confidence: region.draft ? 0.8 : 0.6,
-        draft: region.draft,
-        context: extractContextBefore(lines, region.startIndex),
-        reason: region.draft
-          ? "Extracted draft between OpenCode dividers."
-          : "Matched OpenCode divider region (empty or placeholder).",
-      };
-    }
-
-    const tailStart = Math.max(0, lines.length - 8);
-    const draft = extractPromptLines(lines.slice(tailStart), PROMPT_MARKER);
-    return {
-      confidence: draft ? 0.5 : 0.2,
-      draft,
-      context: extractContextBefore(lines, tailStart),
-      reason: draft
-        ? "Extracted draft from bottom OpenCode prompt marker."
-        : "No OpenCode prompt composer found.",
-    };
+    return extractDividerOrTail(lines, PROMPT_MARKER, options, {
+      dividerDraftConfidence: 0.8,
+      dividerEmptyConfidence: 0.6,
+      tailDraftConfidence: 0.5,
+      dividerDraftReason: "Extracted draft between OpenCode dividers.",
+      dividerEmptyReason: "Matched OpenCode divider region (empty or placeholder).",
+      tailDraftReason: "Extracted draft from bottom OpenCode prompt marker.",
+      noComposerReason: "No OpenCode prompt composer found.",
+    });
   },
 
-  clearSequence() {
-    return {
-      bytes: DEFAULT_CLEAR_BYTES,
-      description: "Ctrl+E, Ctrl+U (clear line)",
-    };
-  },
+  clearSequence: defaultClearSequence,
 };

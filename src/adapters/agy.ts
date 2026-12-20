@@ -1,9 +1,7 @@
-import type { AgentAdapter, TerminalSnapshot } from "../types.ts";
+import type { AgentAdapter, ExtractOptions, TerminalSnapshot } from "../types.ts";
 import {
-  DEFAULT_CLEAR_BYTES,
-  extractBetweenBottomDividers,
-  extractContextBefore,
-  extractPromptLines,
+  defaultClearSequence,
+  extractDividerOrTail,
   getProcessSignals,
   splitLines,
 } from "./helpers.ts";
@@ -35,37 +33,17 @@ export const agyAdapter: AgentAdapter = {
     return Math.min(1, score);
   },
 
-  extract(snapshot: TerminalSnapshot) {
-    const lines = splitLines(snapshot.screenText);
-    const region = extractBetweenBottomDividers(lines, PROMPT_MARKER, 20);
-
-    if (region.matched) {
-      return {
-        confidence: region.draft ? 0.9 : 0.7,
-        draft: region.draft,
-        context: extractContextBefore(lines, region.startIndex),
-        reason: region.draft
-          ? "Extracted draft from agy divider composer."
-          : "Matched agy composer region (empty or placeholder).",
-      };
-    }
-
-    const tailStart = Math.max(0, lines.length - 8);
-    const draft = extractPromptLines(lines.slice(tailStart), PROMPT_MARKER);
-    return {
-      confidence: draft ? 0.6 : 0.2,
-      draft,
-      context: extractContextBefore(lines, tailStart),
-      reason: draft
-        ? "Extracted draft from bottom agy prompt marker."
-        : "No agy prompt composer found.",
-    };
+  extract(snapshot: TerminalSnapshot, options?: ExtractOptions) {
+    return extractDividerOrTail(splitLines(snapshot.screenText), PROMPT_MARKER, options, {
+      dividerDraftConfidence: 0.9,
+      dividerEmptyConfidence: 0.7,
+      tailDraftConfidence: 0.6,
+      dividerDraftReason: "Extracted draft from agy divider composer.",
+      dividerEmptyReason: "Matched agy composer region (empty or placeholder).",
+      tailDraftReason: "Extracted draft from bottom agy prompt marker.",
+      noComposerReason: "No agy prompt composer found.",
+    });
   },
 
-  clearSequence() {
-    return {
-      bytes: DEFAULT_CLEAR_BYTES,
-      description: "Ctrl+E, Ctrl+U (clear line)",
-    };
-  },
+  clearSequence: defaultClearSequence,
 };

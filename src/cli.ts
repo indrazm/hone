@@ -2,21 +2,17 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_ADAPTERS, extractDraft } from "./adapters/index.ts";
+import { AGENT_ADAPTERS, extractDraft, isAgentId } from "./adapters/index.ts";
 import { loadConfig, writeDefaultConfig } from "./config.ts";
-import { captureHerdrSnapshot, writeHerdrText } from "./herdr.ts";
+import { herdrHost } from "./herdr.ts";
+import type { HostId, TerminalHost } from "./host.ts";
+import { installRexPlugin } from "./install.ts";
 import { getModesDir, initDefaultModeFiles, listModes } from "./modes.ts";
-import {
-  captureSnapshot,
-  injectText,
-  isBracketedPasteEnabled,
-  startLoadingIndicator,
-} from "./rex.ts";
+import { rexHost } from "./rex.ts";
 import { rewritePrompt } from "./rewrite.ts";
 import { upgradeSelf } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
 import { printConfigSummary, runSetupWizard } from "./wizard.ts";
-import { installRexPlugin } from "../install.ts";
 import type { AgentId, RewriteMode } from "./types.ts";
 
 interface ParsedArgs {
@@ -73,10 +69,10 @@ Usage:
   rephrase install                 Register plugin in ~/.config/rex/init.lua
   rephrase run [flags]             Detect, improve, and immediately replace draft
   rephrase tap [flags]             Double-tap gate: runs 'run' on 2nd tap in window
-  rephrase inspect [flags]         Inspect focused Rex pane & extract draft
+  rephrase inspect [flags]         Inspect focused pane & extract draft
   rephrase improve [flags]         Extract (or take --draft) and rewrite prompt
   rephrase rewrite [flags]         Rewrite draft/JSON read from stdin
-  rephrase inject [flags]          Safely replace prompt in Rex pane
+  rephrase inject [flags]          Safely replace prompt in terminal pane
   rephrase adapters                List supported agent adapters
   rephrase modes [init]            List rewrite modes or seed ~/.config/rephrase/modes/*.md
   rephrase config [init]           Print resolved config or write defaults
@@ -109,10 +105,12 @@ async function readStdin(): Promise<string> {
   return await new Response(Bun.stdin.stream()).text();
 }
 
-function detectHost(hostFlag: string | undefined): "rex" | "herdr" {
-  if (hostFlag === "herdr") return "herdr";
+function detectHostId(hostFlag: string | undefined): HostId {
+  if (hostFlag !== undefined) {
+    if (hostFlag === "herdr" || hostFlag === "rex") return hostFlag;
 
-  if (hostFlag === "rex") return "rex";
+    throw new Error(`Invalid --host value "${hostFlag}". Expected "rex" or "herdr".`);
+  }
 
   if (
     process.env.HC_TERMINAL_ID ||
@@ -124,6 +122,20 @@ function detectHost(hostFlag: string | undefined): "rex" | "herdr" {
   }
 
   return "rex";
+}
+
+function getHost(hostId: HostId): TerminalHost {
+  return hostId === "herdr" ? herdrHost : rexHost;
+}
+
+function parseAgentFlag(raw: string | undefined): AgentId | undefined {
+  if (raw === undefined) return undefined;
+
+  if (isAgentId(raw)) return raw;
+
+  throw new Error(
+    `Invalid --agent value "${raw}". Expected one of: ${AGENT_ADAPTERS.map((a) => a.id).join(", ")}, generic.`,
+  );
 }
 
 async function main(): Promise<void> {
@@ -194,18 +206,17 @@ async function main(): Promise<void> {
 
   const blockId = strFlag(flags, "block");
   const sessionId = strFlag(flags, "session");
-  const hostFlag = strFlag(flags, "host");
-  const host = detectHost(hostFlag);
-  const agentFlag = strFlag(flags, "agent") as AgentId | undefined;
+  const hostId = detectHostId(strFlag(flags, "host"));
+  const host = getHost(hostId);
+  const agentFlag = parseAgentFlag(strFlag(flags, "agent"));
   const modeFlag = strFlag(flags, "mode") as RewriteMode | undefined;
+  const target = { blockId, sessionId };
 
   if (command === "tap") {
     const windowMs = Number(strFlag(flags, "window-ms") || "400");
     const stateDir = join(tmpdir(), "rephrase");
-    const stateFile = join(
-      stateDir,
-      `tap-${(blockId || "focused").replace(/[^a-zA-Z0-9_-]/g, "_")}.json`,
-    );
+    const safeKey = `${hostId}-${blockId || "focused"}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const stateFile = join(stateDir, `tap-${safeKey}.json`);
     mkdirSync(stateDir, { recursive: true });
 
     const now = Date.now();
@@ -228,7 +239,7 @@ async function main(): Promise<void> {
 
       if (entry && entry.endsWith(".ts")) runArgs.push("run", entry);
 
-      runArgs.push("run");
+      runArgs.push("run", "--host", hostId);
 
       if (blockId) runArgs.push("--block", blockId);
 
@@ -237,6 +248,8 @@ async function main(): Promise<void> {
       if (agentFlag) runArgs.push("--agent", agentFlag);
 
       if (modeFlag) runArgs.push("--mode", modeFlag);
+
+      if (flags["no-clear"]) runArgs.push("--no-clear");
 
       if (flags.submit) runArgs.push("--submit");
 
@@ -258,16 +271,16 @@ async function main(): Promise<void> {
 
   if (command === "run") {
     const config = loadConfig();
-    const snapshot =
-      host === "herdr"
-        ? await captureHerdrSnapshot(blockId)
-        : await captureSnapshot({ blockId, sessionId });
+    const snapshot = await host.captureSnapshot(target);
 
     if (snapshot.inputMode && snapshot.inputMode.echo === false) {
       throw new Error("Refusing to read input from a no-echo (password/secret) terminal prompt.");
     }
 
-    const extracted = extractDraft(snapshot, agentFlag);
+    const extracted = extractDraft(snapshot, agentFlag, {
+      contextLines: config.contextLines,
+      maxContextChars: config.maxContextChars,
+    });
     const agent: AgentId = agentFlag ?? extracted.agent;
     const draft = strFlag(flags, "draft") ?? extracted.draft;
 
@@ -275,51 +288,12 @@ async function main(): Promise<void> {
       throw new Error("No draft prompt detected.");
     }
 
-    if (host === "herdr") {
-      const paneId = snapshot.blockId!;
-
-      try {
-        await writeHerdrText({ paneId, text: "⏳ Improving...", clear: true, submit: false });
-      } catch {
-        process.stderr.write("");
-      }
-
-      try {
-        const rewritten = await rewritePrompt(
-          {
-            draft,
-            context: extracted.context,
-            agent,
-            pwd: snapshot.pwd,
-            mode: modeFlag,
-          },
-          config,
-        );
-
-        const injected = await writeHerdrText({
-          paneId,
-          text: rewritten.improved,
-          clear: !flags["no-clear"],
-          submit: Boolean(flags.submit),
-        });
-
-        console.log(JSON.stringify({ host, ...rewritten, ...injected }, null, 2));
-        return;
-      } catch (err) {
-        await writeHerdrText({ paneId, text: draft, clear: true, submit: false }).catch(() => {});
-        throw err;
-      }
-    }
-
-    const indicator = await startLoadingIndicator({
-      target: {
-        sessionId: snapshot.sessionId,
-        blockId: snapshot.blockId,
-      },
+    const indicator = await host.startLoadingIndicator({
+      snapshot,
       agent,
       originalDraft: draft,
-      bracketedPaste: isBracketedPasteEnabled(snapshot),
     });
+
     try {
       const rewritten = await rewritePrompt(
         {
@@ -332,8 +306,8 @@ async function main(): Promise<void> {
         config,
       );
 
-      const injected = await injectText({
-        target: { blockId: snapshot.blockId, sessionId: snapshot.sessionId },
+      const injected = await host.writeText({
+        snapshot,
         text: rewritten.improved,
         agent,
         clear: !flags["no-clear"],
@@ -341,7 +315,7 @@ async function main(): Promise<void> {
       });
 
       await indicator.stop("success");
-      console.log(JSON.stringify({ ...rewritten, ...injected }, null, 2));
+      console.log(JSON.stringify({ host: host.id, ...rewritten, ...injected }, null, 2));
       return;
     } catch (err) {
       await indicator.stop("error");
@@ -350,11 +324,16 @@ async function main(): Promise<void> {
   }
 
   if (command === "inspect") {
-    const snapshot = await captureSnapshot({ blockId, sessionId });
-    const extracted = extractDraft(snapshot, agentFlag);
+    const config = loadConfig();
+    const snapshot = await host.captureSnapshot(target);
+    const extracted = extractDraft(snapshot, agentFlag, {
+      contextLines: config.contextLines,
+      maxContextChars: config.maxContextChars,
+    });
     console.log(
       JSON.stringify(
         {
+          host: host.id,
           sessionId: snapshot.sessionId,
           blockId: snapshot.blockId,
           pwd: snapshot.pwd,
@@ -411,13 +390,16 @@ async function main(): Promise<void> {
     let draft = explicitDraft ?? "";
 
     if (!explicitDraft || !agentFlag) {
-      const snapshot = await captureSnapshot({ blockId, sessionId });
+      const snapshot = await host.captureSnapshot(target);
 
       if (snapshot.inputMode && snapshot.inputMode.echo === false) {
         throw new Error("Refusing to read input from a no-echo (password/secret) terminal prompt.");
       }
 
-      const extracted = extractDraft(snapshot, agentFlag);
+      const extracted = extractDraft(snapshot, agentFlag, {
+        contextLines: config.contextLines,
+        maxContextChars: config.maxContextChars,
+      });
       agent = agentFlag ?? extracted.agent;
       context = extracted.context;
       pwd = snapshot.pwd;
@@ -448,14 +430,15 @@ async function main(): Promise<void> {
 
     if (!text.trim()) throw new Error("No text provided to inject.");
 
-    const result = await injectText({
-      target: { blockId, sessionId },
+    const snapshot = await host.captureSnapshot(target);
+    const result = await host.writeText({
+      snapshot,
       text,
       agent: agentFlag ?? "generic",
       clear: !flags["no-clear"],
       submit: Boolean(flags.submit),
     });
-    console.log(JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({ host: host.id, ...result }, null, 2));
     return;
   }
 

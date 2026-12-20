@@ -1,11 +1,10 @@
-import type { AgentAdapter, TerminalSnapshot } from "../types.ts";
+import type { AgentAdapter, ExtractOptions, TerminalSnapshot } from "../types.ts";
 import {
-  DEFAULT_CLEAR_BYTES,
-  extractBetweenBottomDividers,
+  defaultClearSequence,
+  extractBetweenBoxBorders,
   extractContextBefore,
-  extractPromptLines,
+  extractDividerOrTail,
   getProcessSignals,
-  isBoxBorderLine,
   splitLines,
 } from "./helpers.ts";
 
@@ -32,63 +31,31 @@ export const codexAdapter: AgentAdapter = {
     return Math.min(1, score);
   },
 
-  extract(snapshot: TerminalSnapshot) {
+  extract(snapshot: TerminalSnapshot, options?: ExtractOptions) {
     const lines = splitLines(snapshot.screenText);
+    const boxed = extractBetweenBoxBorders(lines, PROMPT_MARKER, 18);
 
-    const minIndex = Math.max(0, lines.length - 18);
-    let bottomBorder = -1;
-    let topBorder = -1;
-    for (let i = lines.length - 1; i >= minIndex; i--) {
-      if (isBoxBorderLine(lines[i]!)) {
-        if (bottomBorder === -1) bottomBorder = i;
-        else {
-          topBorder = i;
-          break;
-        }
-      }
-    }
-
-    if (topBorder !== -1 && bottomBorder !== -1) {
-      const draft = extractPromptLines(lines.slice(topBorder + 1, bottomBorder), PROMPT_MARKER);
+    if (boxed.matched) {
       return {
-        confidence: draft ? 0.92 : 0.72,
-        draft,
-        context: extractContextBefore(lines, topBorder),
-        reason: draft
+        confidence: boxed.draft ? 0.92 : 0.72,
+        draft: boxed.draft,
+        context: extractContextBefore(lines, boxed.startIndex, options),
+        reason: boxed.draft
           ? "Extracted draft from Codex boxed composer."
           : "Matched Codex boxed composer (empty or placeholder).",
       };
     }
 
-    const region = extractBetweenBottomDividers(lines, PROMPT_MARKER, 20);
-
-    if (region.matched) {
-      return {
-        confidence: region.draft ? 0.85 : 0.65,
-        draft: region.draft,
-        context: extractContextBefore(lines, region.startIndex),
-        reason: region.draft
-          ? "Extracted draft between Codex divider rules."
-          : "Matched Codex composer region (empty or placeholder).",
-      };
-    }
-
-    const tailStart = Math.max(0, lines.length - 8);
-    const draft = extractPromptLines(lines.slice(tailStart), PROMPT_MARKER);
-    return {
-      confidence: draft ? 0.55 : 0.2,
-      draft,
-      context: extractContextBefore(lines, tailStart),
-      reason: draft
-        ? "Extracted draft from bottom Codex prompt marker."
-        : "No Codex prompt composer found.",
-    };
+    return extractDividerOrTail(lines, PROMPT_MARKER, options, {
+      dividerDraftConfidence: 0.85,
+      dividerEmptyConfidence: 0.65,
+      tailDraftConfidence: 0.55,
+      dividerDraftReason: "Extracted draft between Codex divider rules.",
+      dividerEmptyReason: "Matched Codex composer region (empty or placeholder).",
+      tailDraftReason: "Extracted draft from bottom Codex prompt marker.",
+      noComposerReason: "No Codex prompt composer found.",
+    });
   },
 
-  clearSequence() {
-    return {
-      bytes: DEFAULT_CLEAR_BYTES,
-      description: "Ctrl+E, Ctrl+U (clear line)",
-    };
-  },
+  clearSequence: defaultClearSequence,
 };

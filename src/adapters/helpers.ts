@@ -1,4 +1,9 @@
-import type { TerminalSnapshot } from "../types.ts";
+import type {
+  ClearSequence,
+  ExtractOptions,
+  ExtractionResult,
+  TerminalSnapshot,
+} from "../types.ts";
 
 export function getProcessSignals(snapshot: TerminalSnapshot): string[] {
   const signals: string[] = [];
@@ -65,9 +70,10 @@ export function stripBoxBorders(line: string): string {
 export function extractContextBefore(
   lines: string[],
   endIndex: number,
-  maxLines = 30,
-  maxChars = 4000,
+  options?: ExtractOptions,
 ): string {
+  const maxLines = options?.contextLines ?? 30;
+  const maxChars = options?.maxContextChars ?? 4000;
   const safeEnd = Math.max(0, Math.min(endIndex, lines.length));
   const start = Math.max(0, safeEnd - maxLines);
   const chunk = lines.slice(start, safeEnd).join("\n").trim();
@@ -175,4 +181,80 @@ export function extractPromptLines(rawLines: string[], markerRegex: RegExp): str
   return isPlaceholderText(joined) ? "" : joined;
 }
 
+export function extractBetweenBoxBorders(
+  lines: string[],
+  promptMarkerRegex: RegExp,
+  maxScanFromBottom = 18,
+): { startIndex: number; endIndex: number; draft: string; matched: boolean } {
+  const minIndex = Math.max(0, lines.length - maxScanFromBottom);
+  let bottomBorder = -1;
+  let topBorder = -1;
+
+  for (let i = lines.length - 1; i >= minIndex; i--) {
+    if (isBoxBorderLine(lines[i]!)) {
+      if (bottomBorder === -1) {
+        bottomBorder = i;
+      } else {
+        topBorder = i;
+        break;
+      }
+    }
+  }
+
+  if (topBorder !== -1 && bottomBorder !== -1) {
+    const draft = extractPromptLines(lines.slice(topBorder + 1, bottomBorder), promptMarkerRegex);
+    return {
+      startIndex: topBorder,
+      endIndex: bottomBorder,
+      draft,
+      matched: true,
+    };
+  }
+
+  return { startIndex: lines.length, endIndex: lines.length, draft: "", matched: false };
+}
+
+export function extractDividerOrTail(
+  lines: string[],
+  promptMarkerRegex: RegExp,
+  options: ExtractOptions | undefined,
+  labels: {
+    dividerDraftConfidence: number;
+    dividerEmptyConfidence: number;
+    tailDraftConfidence: number;
+    dividerDraftReason: string;
+    dividerEmptyReason: string;
+    tailDraftReason: string;
+    noComposerReason: string;
+  },
+): Omit<ExtractionResult, "agent"> {
+  const region = extractBetweenBottomDividers(lines, promptMarkerRegex, 20);
+
+  if (region.matched) {
+    return {
+      confidence: region.draft ? labels.dividerDraftConfidence : labels.dividerEmptyConfidence,
+      draft: region.draft,
+      context: extractContextBefore(lines, region.startIndex, options),
+      reason: region.draft ? labels.dividerDraftReason : labels.dividerEmptyReason,
+    };
+  }
+
+  const tailStart = Math.max(0, lines.length - 8);
+  const draft = extractPromptLines(lines.slice(tailStart), promptMarkerRegex);
+
+  return {
+    confidence: draft ? labels.tailDraftConfidence : 0.2,
+    draft,
+    context: extractContextBefore(lines, tailStart, options),
+    reason: draft ? labels.tailDraftReason : labels.noComposerReason,
+  };
+}
+
 export const DEFAULT_CLEAR_BYTES = "\u0005\u0015";
+
+export function defaultClearSequence(): ClearSequence {
+  return {
+    bytes: DEFAULT_CLEAR_BYTES,
+    description: "Ctrl+E, Ctrl+U (clear line)",
+  };
+}

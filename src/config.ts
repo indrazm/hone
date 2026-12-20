@@ -23,14 +23,14 @@ export const DEFAULT_CONFIG: PluginConfig = {
   maxProjectDocChars: 2500,
 };
 
-const PROVIDER_DEFAULT_ENV: Record<LlmProvider, string> = {
+export const PROVIDER_DEFAULT_ENV: Record<LlmProvider, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
   "openai-compatible": "OPENAI_API_KEY",
   command: "",
 };
 
-const PROVIDER_DEFAULT_URL: Record<LlmProvider, string> = {
+export const PROVIDER_DEFAULT_URL: Record<LlmProvider, string> = {
   anthropic: "https://api.anthropic.com",
   openai: "https://api.openai.com/v1",
   "openai-compatible": "http://localhost:11434/v1",
@@ -48,8 +48,23 @@ const VALID_EFFORTS = new Set<EffortLevel>(["low", "medium", "high"]);
 
 const SAFE_MODE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
+const LITERAL_API_KEY_RE = /^(sk-|AIza|key-)/;
+
+export function isSafeModeName(mode: string): boolean {
+  return SAFE_MODE_NAME_RE.test(mode) && !mode.includes("..");
+}
+
+export function looksLikeLiteralApiKey(value: string): boolean {
+  return LITERAL_API_KEY_RE.test(value);
+}
+
+function readEnv(primary: string, legacy: string): string | undefined {
+  const value = process.env[primary]?.trim() || process.env[legacy]?.trim();
+  return value || undefined;
+}
+
 export function getConfigPath(): string {
-  const override = process.env.REPHRASE_CONFIG?.trim() || process.env.PROMPTIMPROVE_CONFIG?.trim();
+  const override = readEnv("REPHRASE_CONFIG", "PROMPTIMPROVE_CONFIG");
 
   if (override) return override;
 
@@ -75,11 +90,17 @@ export function loadConfig(): PluginConfig {
 
   if (existsSync(path)) {
     const text = readFileSync(path, "utf8");
-    fileConfig = asPartialConfig(JSON.parse(text));
+
+    try {
+      fileConfig = asPartialConfig(JSON.parse(text));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`Invalid JSON in config file ${path}: ${message}`, { cause: err });
+    }
   }
 
   const rawProvider =
-    (process.env.PROMPTIMPROVE_PROVIDER as LlmProvider | undefined) ??
+    (readEnv("REPHRASE_PROVIDER", "PROMPTIMPROVE_PROVIDER") as LlmProvider | undefined) ??
     fileConfig.llm?.provider ??
     DEFAULT_CONFIG.llm.provider;
 
@@ -88,32 +109,32 @@ export function loadConfig(): PluginConfig {
     : DEFAULT_CONFIG.llm.provider;
 
   const rawEffort =
-    (process.env.PROMPTIMPROVE_EFFORT as EffortLevel | undefined) ??
+    (readEnv("REPHRASE_EFFORT", "PROMPTIMPROVE_EFFORT") as EffortLevel | undefined) ??
     fileConfig.llm?.effort ??
     DEFAULT_CONFIG.llm.effort;
 
   const effort: EffortLevel = VALID_EFFORTS.has(rawEffort) ? rawEffort : DEFAULT_CONFIG.llm.effort;
 
   const rawMode =
-    (process.env.PROMPTIMPROVE_MODE as RewriteMode | undefined) ??
+    (readEnv("REPHRASE_MODE", "PROMPTIMPROVE_MODE") as RewriteMode | undefined) ??
     fileConfig.defaultMode ??
     DEFAULT_CONFIG.defaultMode;
 
   const defaultMode: RewriteMode =
-    typeof rawMode === "string" && SAFE_MODE_NAME_RE.test(rawMode) && !rawMode.includes("..")
-      ? rawMode
-      : DEFAULT_CONFIG.defaultMode;
+    typeof rawMode === "string" && isSafeModeName(rawMode) ? rawMode : DEFAULT_CONFIG.defaultMode;
 
   const model =
-    process.env.PROMPTIMPROVE_MODEL?.trim() || fileConfig.llm?.model || DEFAULT_CONFIG.llm.model;
+    readEnv("REPHRASE_MODEL", "PROMPTIMPROVE_MODEL") ||
+    fileConfig.llm?.model ||
+    DEFAULT_CONFIG.llm.model;
 
   const apiKeyEnv =
-    process.env.PROMPTIMPROVE_API_KEY_ENV?.trim() ||
+    readEnv("REPHRASE_API_KEY_ENV", "PROMPTIMPROVE_API_KEY_ENV") ||
     fileConfig.llm?.apiKeyEnv ||
     PROVIDER_DEFAULT_ENV[provider];
 
   const baseUrl =
-    process.env.PROMPTIMPROVE_BASE_URL?.trim() ||
+    readEnv("REPHRASE_BASE_URL", "PROMPTIMPROVE_BASE_URL") ||
     fileConfig.llm?.baseUrl ||
     PROVIDER_DEFAULT_URL[provider];
 
@@ -143,7 +164,7 @@ export function loadConfig(): PluginConfig {
 export function saveConfig(config: PluginConfig): string {
   const path = getConfigPath();
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   return path;
 }
 
@@ -155,7 +176,10 @@ export function writeDefaultConfig(force = false): { path: string; created: bool
   }
 
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`, "utf8");
+  writeFileSync(path, `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
   return { path, created: true };
 }
 
@@ -174,7 +198,7 @@ export function resolveApiKey(config: PluginConfig): string | undefined {
 
   if (fromEnv) return fromEnv;
 
-  if (/^(sk-|AIza|key-)/.test(envName)) return envName;
+  if (looksLikeLiteralApiKey(envName)) return envName;
 
   return undefined;
 }

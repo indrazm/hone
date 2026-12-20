@@ -1,4 +1,10 @@
-import type { AgentAdapter, AgentId, ExtractionResult, TerminalSnapshot } from "../types.ts";
+import type {
+  AgentAdapter,
+  AgentId,
+  ExtractOptions,
+  ExtractionResult,
+  TerminalSnapshot,
+} from "../types.ts";
 import { agyAdapter } from "./agy.ts";
 import { claudeAdapter } from "./claude.ts";
 import { codexAdapter } from "./codex.ts";
@@ -22,6 +28,10 @@ const ADAPTER_MAP = new Map<AgentId, AgentAdapter>([
   ["opencode", opencodeAdapter],
   ["generic", genericAdapter],
 ]);
+
+export function isAgentId(value: string): value is AgentId {
+  return ADAPTER_MAP.has(value as AgentId);
+}
 
 export function getAdapter(id: AgentId): AgentAdapter {
   return ADAPTER_MAP.get(id) ?? genericAdapter;
@@ -53,9 +63,10 @@ export function detectAgent(snapshot: TerminalSnapshot): {
 export function extractDraft(
   snapshot: TerminalSnapshot,
   explicitAgent?: AgentId,
+  options?: ExtractOptions,
 ): ExtractionResult {
   const adapter = explicitAgent ? getAdapter(explicitAgent) : detectAgent(snapshot).adapter;
-  const extracted = adapter.extract(snapshot);
+  const extracted = adapter.extract(snapshot, options);
   return {
     agent: adapter.id,
     ...extracted,

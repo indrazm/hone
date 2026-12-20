@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
+import type { HostWriteResult, LoadingIndicator, TerminalHost } from "./host.ts";
+import { runProcess } from "./process.ts";
 import type {
   AgentId,
   TerminalInputModeResponse,
@@ -40,24 +42,8 @@ function resolveRexBinary(): string {
   return "rex";
 }
 
-async function runRex(args: string[]): Promise<string> {
-  const proc = Bun.spawn([resolveRexBinary(), ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-
-  if (exitCode !== 0) {
-    throw new Error(
-      `rex ${args.join(" ")} failed (${exitCode}): ${stderr.trim() || stdout.trim()}`,
-    );
-  }
-
-  return stdout;
+function runRex(args: string[]): Promise<string> {
+  return runProcess([resolveRexBinary(), ...args]);
 }
 
 async function callBlockMethod<T>(
@@ -206,8 +192,28 @@ export function formatInjectionPayload(
   return parts.join("");
 }
 
-export interface LoadingIndicator {
-  stop(outcome?: "success" | "error"): Promise<void>;
+async function writeTerminalPayload(target: RexTarget, data: string): Promise<number> {
+  const res = await callBlockMethod<{ bytes_written?: number }>(
+    "com.superlogical.terminal.write",
+    target,
+    { data },
+  );
+
+  if (res && typeof res.bytes_written === "number") {
+    return res.bytes_written;
+  }
+
+  if (!target.blockId) {
+    throw new Error("Missing Rex block ID for terminal write.");
+  }
+
+  const sendArgs = ["send", "-b", target.blockId];
+
+  if (target.sessionId) sendArgs.push("-s", target.sessionId);
+
+  sendArgs.push(data);
+  await runRex(sendArgs);
+  return Buffer.byteLength(data, "utf8");
 }
 
 export async function startLoadingIndicator(options: {
@@ -219,25 +225,9 @@ export async function startLoadingIndicator(options: {
   const { target, agent, originalDraft, bracketedPaste } = options;
   let stopped = false;
 
-  const writeRaw = async (data: string) => {
-    const res = await callBlockMethod<{ bytes_written?: number }>(
-      "com.superlogical.terminal.write",
-      target,
-      { data },
-    );
-
-    if (!res && target.blockId) {
-      const sendArgs = ["send", "-b", target.blockId];
-
-      if (target.sessionId) sendArgs.push("-s", target.sessionId);
-
-      sendArgs.push(data);
-      await runRex(sendArgs);
-    }
-  };
-
   try {
-    await writeRaw(
+    await writeTerminalPayload(
+      target,
       formatInjectionPayload("⏳ Improving...", {
         agent,
         clear: true,
@@ -255,7 +245,8 @@ export async function startLoadingIndicator(options: {
 
       if (outcome === "error") {
         try {
-          await writeRaw(
+          await writeTerminalPayload(
+            target,
             formatInjectionPayload(originalDraft, {
               agent,
               clear: true,
@@ -269,15 +260,15 @@ export async function startLoadingIndicator(options: {
   };
 }
 
-export async function injectText(options: {
-  target?: RexTarget;
-  text: string;
-  agent: AgentId;
-  clear?: boolean;
-  submit?: boolean;
-}): Promise<{ blockId: string; bracketedPaste: boolean; bytesWritten: number }> {
-  const snapshot = await captureSnapshot(options.target);
-
+export async function writeToSnapshot(
+  snapshot: TerminalSnapshot,
+  options: {
+    text: string;
+    agent: AgentId;
+    clear?: boolean;
+    submit?: boolean;
+  },
+): Promise<HostWriteResult> {
   if (snapshot.inputMode && snapshot.inputMode.echo === false) {
     throw new Error("Refusing to inject text into a no-echo (password/secret) terminal prompt.");
   }
@@ -295,30 +286,39 @@ export async function injectText(options: {
     blockId: snapshot.blockId,
   };
 
-  const res = await callBlockMethod<{ bytes_written?: number }>(
-    "com.superlogical.terminal.write",
-    target,
-    { data: payload },
-  );
-
-  if (res && typeof res.bytes_written === "number") {
-    return {
-      blockId: snapshot.blockId!,
-      bracketedPaste,
-      bytesWritten: res.bytes_written,
-    };
-  }
-
-  const sendArgs = ["send", "-b", snapshot.blockId!];
-
-  if (snapshot.sessionId) sendArgs.push("-s", snapshot.sessionId);
-
-  sendArgs.push(payload);
-  await runRex(sendArgs);
+  const bytesWritten = await writeTerminalPayload(target, payload);
 
   return {
     blockId: snapshot.blockId!,
     bracketedPaste,
-    bytesWritten: Buffer.byteLength(payload, "utf8"),
+    bytesWritten,
   };
 }
+
+export async function injectText(options: {
+  target?: RexTarget;
+  text: string;
+  agent: AgentId;
+  clear?: boolean;
+  submit?: boolean;
+}): Promise<HostWriteResult> {
+  const snapshot = await captureSnapshot(options.target);
+  return writeToSnapshot(snapshot, options);
+}
+
+export const rexHost: TerminalHost = {
+  id: "rex",
+  captureSnapshot: (target) => captureSnapshot(target),
+  startLoadingIndicator: ({ snapshot, agent, originalDraft }) =>
+    startLoadingIndicator({
+      target: {
+        sessionId: snapshot.sessionId,
+        blockId: snapshot.blockId,
+      },
+      agent,
+      originalDraft,
+      bracketedPaste: isBracketedPasteEnabled(snapshot),
+    }),
+  writeText: ({ snapshot, text, agent, clear, submit }) =>
+    writeToSnapshot(snapshot, { text, agent, clear, submit }),
+};
