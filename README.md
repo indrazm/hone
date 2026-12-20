@@ -12,7 +12,23 @@ Powered by **`@anvia/core`**, **`@anvia/anthropic`**, and **`@anvia/openai`**.
 - **Inline loading indicator:** shows `⏳ Improving...` in the composer while running (restores original draft on error)
 - **Configurable LLM backend:** defaults to **Anthropic `claude-haiku-4-5`**, effort **`low`**, mode **`balanced`**
 
-## Quick Start
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/indrazm/rephrase/main/scripts/install.sh | sh
+rephrase
+```
+
+`rephrase` opens the interactive setup wizard (provider, API key, model, mode, and optional Rex plugin registration).
+
+To upgrade to the latest release later:
+
+```bash
+rephrase upgrade
+rephrase upgrade --check
+```
+
+### Build from source
 
 ```bash
 bun install
@@ -30,7 +46,7 @@ Default keybind in Rex: **`Option + Space`** (`alt+space`).
 For double-tap Option (`⌥⌥`) on macOS via Karabiner-Elements or Hammerspoon, trigger:
 
 ```bash
-/Volumes/indrazm-ext/personal/rephrase/dist/rephrase run
+rephrase run
 ```
 
 Logs are written to `/tmp/rephrase.log`.
@@ -41,6 +57,8 @@ Logs are written to `/tmp/rephrase.log`.
 rephrase                     # runs interactive setup wizard in a TTY
 rephrase setup               # runs interactive setup wizard
 rephrase install             # registers plugin in ~/.config/rex/init.lua
+rephrase upgrade [--check]   # checks for and installs the latest release
+rephrase version             # prints current version (--version / -v)
 rephrase run                 # detect, improve, and replace draft in place
 rephrase tap --window-ms 400 # double-tap gate that triggers 'run'
 rephrase inspect             # inspects focused Rex pane & extracts draft
@@ -50,6 +68,10 @@ rephrase inject --text "..." # safely replaces prompt in focused Rex pane
 rephrase adapters            # lists supported adapters
 rephrase config [init]       # shows resolved config or writes defaults
 ```
+
+## Releases
+
+Push a version tag matching `package.json` (e.g. `v0.1.0`) to trigger `.github/workflows/release.yml`, which builds `darwin-arm64`, `darwin-x64`, `linux-arm64`, and `linux-x64` binaries with `checksums.txt` and publishes a GitHub Release.
 
 ## Build & Test
 

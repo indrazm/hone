@@ -2,11 +2,13 @@
 -- Detects terminal coding agent input (claude, codex, agy, pi, opencode)
 -- and rewrites it into a structured prompt, replacing the draft in place.
 
-local ROOT = "/Volumes/indrazm-ext/personal/rephrase"
-local BIN = ROOT .. "/dist/rephrase"
+local HOME = os.getenv("HOME") or ""
+local LOCAL_BIN = HOME ~= "" and (HOME .. "/.local/bin/rephrase") or ""
+local DEV_ROOT = "/Volumes/indrazm-ext/personal/rephrase"
+local DEV_BIN = DEV_ROOT .. "/dist/rephrase"
 -- NOTE: Rex init.lua requires a non-modifier key in rex.bind (bare Option/Alt
 -- double-tap is not supported by Rex's keymap parser). For true double-Option
--- (⌥⌥) on macOS, trigger `<ROOT>/dist/rephrase run` from Karabiner/Hammerspoon.
+-- (⌥⌥) on macOS, trigger `rephrase run` from Karabiner/Hammerspoon.
 local KEYBIND = "alt+space"
 
 local function shell_quote(s)
@@ -20,11 +22,16 @@ local function run_async(mode, block_id)
   end
 
   local script = string.format(
-    "if [ -x %s ]; then nohup %s %s >>/tmp/rephrase.log 2>&1 </dev/null & else nohup bun run %s %s >>/tmp/rephrase.log 2>&1 </dev/null & fi",
-    shell_quote(BIN),
-    shell_quote(BIN),
+    "if command -v rephrase >/dev/null 2>&1; then nohup rephrase %s >>/tmp/rephrase.log 2>&1 </dev/null & elif [ -n %s ] && [ -x %s ]; then nohup %s %s >>/tmp/rephrase.log 2>&1 </dev/null & elif [ -x %s ]; then nohup %s %s >>/tmp/rephrase.log 2>&1 </dev/null & else nohup bun run %s %s >>/tmp/rephrase.log 2>&1 </dev/null & fi",
     args,
-    shell_quote(ROOT .. "/src/cli.ts"),
+    shell_quote(LOCAL_BIN),
+    shell_quote(LOCAL_BIN),
+    shell_quote(LOCAL_BIN),
+    args,
+    shell_quote(DEV_BIN),
+    shell_quote(DEV_BIN),
+    args,
+    shell_quote(DEV_ROOT .. "/src/cli.ts"),
     args
   )
 

@@ -24,6 +24,7 @@ export function resolveDefaultLuaPath(): string {
     join(import.meta.dir, "lua", "rephrase.lua"),
     join(execDir, "lua", "rephrase.lua"),
     join(execDir, "..", "lua", "rephrase.lua"),
+    join(homedir(), ".local", "share", "rephrase", "lua", "rephrase.lua"),
     join(process.cwd(), "lua", "rephrase.lua"),
   ];
   for (const candidate of candidates) {

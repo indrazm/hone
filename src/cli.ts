@@ -12,6 +12,8 @@ import {
   startLoadingIndicator,
 } from "./rex.ts";
 import { rewritePrompt } from "./rewrite.ts";
+import { upgradeSelf } from "./upgrade.ts";
+import { VERSION } from "./version.ts";
 import { printConfigSummary, runSetupWizard } from "./wizard.ts";
 import { installRexPlugin } from "../install.ts";
 import type { AgentId, RewriteMode } from "./types.ts";
@@ -47,6 +49,8 @@ function parseArgs(argv: string[]): ParsedArgs {
       }
     } else if (arg === "-h") {
       flags.help = true;
+    } else if (arg === "-v" || arg === "-V") {
+      flags.version = true;
     } else {
       positionals.push(arg);
     }
@@ -74,6 +78,8 @@ Usage:
   rephrase inject [flags]          Safely replace prompt in Rex pane
   rephrase adapters                List supported agent adapters
   rephrase config [init]           Print resolved config or write defaults
+  rephrase upgrade [--check]       Check for and install the latest release
+  rephrase version                 Print current version
 
 Flags:
   --block ID        Target Rex block ID or Herdr pane ID (defaults to focused)
@@ -85,8 +91,10 @@ Flags:
   --text TEXT       Text to inject (inject command)
   --submit          Press Enter after injecting (inject command)
   --no-clear        Do not send clear sequence before injecting
-  --force           Overwrite existing config (config init)
+  --force           Overwrite existing config (config init) or force upgrade
+  --check           Check for a newer release without installing (upgrade)
   --window-ms MS    Double-tap window in ms for 'tap' (default 400)
+  --version, -v     Print current version
 `);
 }
 
@@ -121,6 +129,20 @@ async function main(): Promise<void> {
 
   if (flags.help || command === "help") {
     printHelp();
+    return;
+  }
+
+  if (flags.version || command === "version") {
+    console.log(VERSION);
+    return;
+  }
+
+  if (command === "upgrade" || command === "update") {
+    const result = await upgradeSelf({
+      checkOnly: Boolean(flags.check),
+      force: Boolean(flags.force),
+    });
+    console.log(JSON.stringify(result, null, 2));
     return;
   }
 
