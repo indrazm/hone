@@ -98,6 +98,7 @@ export interface LlmConfig {
 export interface PluginConfig {
   llm: LlmConfig;
   defaultMode: RewriteMode;
+  keybind?: string;
   contextLines: number;
   maxContextChars: number;
   includeProjectDocs?: boolean;

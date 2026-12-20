@@ -16,6 +16,7 @@ export const DEFAULT_CONFIG: PluginConfig = {
     sendEffortParam: false,
   },
   defaultMode: "balanced",
+  keybind: "alt+space",
   contextLines: 30,
   maxContextChars: 4000,
   includeProjectDocs: true,
@@ -138,6 +139,9 @@ export function loadConfig(): PluginConfig {
     fileConfig.llm?.baseUrl ||
     PROVIDER_DEFAULT_URL[provider];
 
+  const keybind =
+    process.env.REPHRASE_KEYBIND?.trim() ?? fileConfig.keybind?.trim() ?? DEFAULT_CONFIG.keybind;
+
   return {
     llm: {
       provider,
@@ -153,6 +157,7 @@ export function loadConfig(): PluginConfig {
       sendEffortParam: fileConfig.llm?.sendEffortParam ?? DEFAULT_CONFIG.llm.sendEffortParam,
     },
     defaultMode,
+    keybind,
     contextLines: fileConfig.contextLines ?? DEFAULT_CONFIG.contextLines,
     maxContextChars: fileConfig.maxContextChars ?? DEFAULT_CONFIG.maxContextChars,
     includeProjectDocs: fileConfig.includeProjectDocs ?? DEFAULT_CONFIG.includeProjectDocs,

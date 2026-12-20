@@ -238,6 +238,13 @@ export async function runSetupWizard(): Promise<void> {
     }),
   );
 
+  const keybind = abortIfCancelled(
+    await text({
+      message: 'Rex shortcut keybind (e.g. "alt+space", "ctrl+shift+r", or "none" to disable)',
+      initialValue: current.keybind ?? DEFAULT_CONFIG.keybind ?? "alt+space",
+    }),
+  ).trim();
+
   const shouldInstallRex = abortIfCancelled(
     await confirm({
       message: "Register plugin in ~/.config/rex/init.lua?",
@@ -260,6 +267,7 @@ export async function runSetupWizard(): Promise<void> {
       sendEffortParam: current.llm.sendEffortParam ?? false,
     },
     defaultMode,
+    keybind,
     contextLines: current.contextLines ?? DEFAULT_CONFIG.contextLines,
     maxContextChars: current.maxContextChars ?? DEFAULT_CONFIG.maxContextChars,
     includeProjectDocs,
@@ -291,6 +299,9 @@ export async function runSetupWizard(): Promise<void> {
       ? config.projectDocFiles.join(", ")
       : "enabled";
 
+  const keybindLabel =
+    !keybind || keybind.toLowerCase() === "none" ? "disabled (manual binding)" : keybind;
+
   note(
     [
       `Config:   ${configPath}`,
@@ -299,7 +310,7 @@ export async function runSetupWizard(): Promise<void> {
       `Mode:     ${defaultMode}`,
       `Docs:     ${includeProjectDocs ? docFilesLabel : "disabled"}`,
       `Rex:      ${rexMessage}`,
-      `Keybind:  Option + Space (or run \`rephrase run\` on ⌥⌥)`,
+      `Keybind:  ${keybindLabel}`,
     ].join("\n"),
     "Summary",
   );

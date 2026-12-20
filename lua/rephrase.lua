@@ -9,8 +9,49 @@ local DEV_BIN = DEV_ROOT ~= "" and (DEV_ROOT .. "/dist/rephrase") or ""
 local DEV_CLI = DEV_ROOT ~= "" and (DEV_ROOT .. "/src/cli.ts") or ""
 -- NOTE: Rex init.lua requires a non-modifier key in rex.bind (bare Option/Alt
 -- double-tap is not supported by Rex's keymap parser). For true double-Option
--- (⌥⌥) on macOS, trigger `rephrase run` from Karabiner/Hammerspoon.
-local KEYBIND = "alt+space"
+-- (⌥⌥) on macOS, set "keybind": "none" in config.json and trigger `rephrase run`
+-- from Karabiner/Hammerspoon.
+local function read_config_keybind()
+  local override = os.getenv("REPHRASE_CONFIG") or os.getenv("PROMPTIMPROVE_CONFIG")
+  local xdg = os.getenv("XDG_CONFIG_HOME")
+  local base = (xdg and xdg ~= "") and xdg or (HOME ~= "" and (HOME .. "/.config") or "")
+  local config_path = (override and override ~= "") and override or (base ~= "" and (base .. "/rephrase/config.json") or "")
+
+  if config_path == "" or not io or not io.open then
+    return nil
+  end
+
+  local ok, file = pcall(io.open, config_path, "r")
+  if not ok or not file then
+    return nil
+  end
+
+  local content = file:read("*a")
+  file:close()
+
+  if not content then
+    return nil
+  end
+
+  local match = content:match('"keybind"%s*:%s*"([^"]*)"')
+  return match
+end
+
+local function resolve_keybind()
+  local env_key = os.getenv("REPHRASE_KEYBIND")
+  if env_key ~= nil and env_key ~= "" then
+    return env_key
+  end
+
+  local cfg_key = read_config_keybind()
+  if cfg_key ~= nil then
+    return cfg_key
+  end
+
+  return "alt+space"
+end
+
+local KEYBIND = resolve_keybind()
 
 local function shell_quote(s)
   return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
@@ -79,4 +120,6 @@ rex.action({
   end,
 })
 
-rex.bind(KEYBIND, "rephrase_rewrite")
+if KEYBIND ~= "" and KEYBIND:lower() ~= "none" then
+  rex.bind(KEYBIND, "rephrase_rewrite")
+end

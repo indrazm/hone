@@ -13,6 +13,7 @@ describe("default config", () => {
     expect(DEFAULT_CONFIG.llm.effort).toBe("low");
     expect(DEFAULT_CONFIG.llm.apiKeyEnv).toBe("ANTHROPIC_API_KEY");
     expect(DEFAULT_CONFIG.defaultMode).toBe("balanced");
+    expect(DEFAULT_CONFIG.keybind).toBe("alt+space");
   });
 });
 
@@ -45,6 +46,7 @@ describe("config loading and api key resolution", () => {
       JSON.stringify({
         llm: { provider: "openai", model: "file-model", effort: "high" },
         defaultMode: "thorough",
+        keybind: "ctrl+shift+r",
       }),
       "utf8",
     );
@@ -55,6 +57,7 @@ describe("config loading and api key resolution", () => {
       PROMPTIMPROVE_MODEL: process.env.PROMPTIMPROVE_MODEL,
       REPHRASE_MODE: process.env.REPHRASE_MODE,
       PROMPTIMPROVE_MODE: process.env.PROMPTIMPROVE_MODE,
+      REPHRASE_KEYBIND: process.env.REPHRASE_KEYBIND,
     };
 
     try {
@@ -63,11 +66,16 @@ describe("config loading and api key resolution", () => {
       process.env.REPHRASE_MODEL = "primary-model";
       process.env.PROMPTIMPROVE_MODE = "debug";
       delete process.env.REPHRASE_MODE;
+      delete process.env.REPHRASE_KEYBIND;
 
       const loaded = loadConfig();
       expect(loaded.llm.provider).toBe("openai");
       expect(loaded.llm.model).toBe("primary-model");
       expect(loaded.defaultMode).toBe("debug");
+      expect(loaded.keybind).toBe("ctrl+shift+r");
+
+      process.env.REPHRASE_KEYBIND = "none";
+      expect(loadConfig().keybind).toBe("none");
     } finally {
       for (const [k, v] of Object.entries(prevKeys)) {
         if (v === undefined) delete process.env[k];
