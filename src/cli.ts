@@ -8,7 +8,7 @@ import { herdrHost } from "./herdr.ts";
 import type { HostId, TerminalHost } from "./host.ts";
 import { installRexPlugin } from "./install.ts";
 import { getModesDir, initDefaultModeFiles, listModes } from "./modes.ts";
-import { rexHost } from "./rex.ts";
+import { isPasswordPrompt, rexHost } from "./rex.ts";
 import { rewritePrompt } from "./rewrite.ts";
 import { upgradeSelf } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
@@ -273,7 +273,7 @@ async function main(): Promise<void> {
     const config = loadConfig();
     const snapshot = await host.captureSnapshot(target);
 
-    if (snapshot.inputMode && snapshot.inputMode.echo === false) {
+    if (isPasswordPrompt(snapshot.inputMode)) {
       throw new Error("Refusing to read input from a no-echo (password/secret) terminal prompt.");
     }
 
@@ -392,7 +392,7 @@ async function main(): Promise<void> {
     if (!explicitDraft || !agentFlag) {
       const snapshot = await host.captureSnapshot(target);
 
-      if (snapshot.inputMode && snapshot.inputMode.echo === false) {
+      if (isPasswordPrompt(snapshot.inputMode)) {
         throw new Error("Refusing to read input from a no-echo (password/secret) terminal prompt.");
       }
 
