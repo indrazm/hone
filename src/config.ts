@@ -46,7 +46,7 @@ const VALID_PROVIDERS = new Set<LlmProvider>([
 
 const VALID_EFFORTS = new Set<EffortLevel>(["low", "medium", "high"]);
 
-const VALID_MODES = new Set<RewriteMode>(["balanced", "concise", "thorough", "debug", "plan"]);
+const SAFE_MODE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 export function getConfigPath(): string {
   const override = process.env.REPHRASE_CONFIG?.trim() || process.env.PROMPTIMPROVE_CONFIG?.trim();
@@ -99,7 +99,10 @@ export function loadConfig(): PluginConfig {
     fileConfig.defaultMode ??
     DEFAULT_CONFIG.defaultMode;
 
-  const defaultMode: RewriteMode = VALID_MODES.has(rawMode) ? rawMode : DEFAULT_CONFIG.defaultMode;
+  const defaultMode: RewriteMode =
+    typeof rawMode === "string" && SAFE_MODE_NAME_RE.test(rawMode) && !rawMode.includes("..")
+      ? rawMode
+      : DEFAULT_CONFIG.defaultMode;
 
   const model =
     process.env.PROMPTIMPROVE_MODEL?.trim() || fileConfig.llm?.model || DEFAULT_CONFIG.llm.model;

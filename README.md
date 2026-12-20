@@ -7,6 +7,7 @@ Powered by **`@anvia/core`**, **`@anvia/anthropic`**, and **`@anvia/openai`**.
 ## Features
 
 - **Terminal hosts:** supports **Rex** and **Herdr** (auto-detected, or override with `--host rex|herdr`)
+- **Customizable modes:** override built-in modes or add new ones in `~/.config/rephrase/modes/<mode>.md`
 - **Agent adapters:** `claude`, `codex`, `agy`, `pi`, `opencode`, plus `generic` fallback
 - **Token preservation:** keeps `@mentions`, `[Image #1]` / `[Pasted ...]` chips, and leading `/commands` verbatim
 - **Project context:** automatically loads `AGENTS.md` and `README.md` from the nearest repo root
@@ -69,8 +70,13 @@ rephrase improve --mode plan # extracts and rewrites draft prompt
 rephrase rewrite             # rewrites draft or JSON from stdin
 rephrase inject --text "..." # safely replaces prompt in focused Rex pane
 rephrase adapters            # lists supported adapters
+rephrase modes [init]        # lists modes or seeds ~/.config/rephrase/modes/*.md
 rephrase config [init]       # shows resolved config or writes defaults
 ```
+
+## Custom Modes
+
+Mode system prompts live in `~/.config/rephrase/modes/<mode>.md` (next to `config.json`). Run `rephrase setup` or `rephrase modes init` to seed the built-in files (`balanced.md`, `concise.md`, `thorough.md`, `debug.md`, `plan.md`), then edit them or add your own (e.g. `review.md` and run `rephrase run --mode review`). You can use `{{agent}}` inside a mode file to reference the detected coding agent.
 
 ## Releases
 

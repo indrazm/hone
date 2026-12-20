@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { AGENT_ADAPTERS, extractDraft } from "./adapters/index.ts";
 import { loadConfig, writeDefaultConfig } from "./config.ts";
 import { captureHerdrSnapshot, writeHerdrText } from "./herdr.ts";
+import { getModesDir, initDefaultModeFiles, listModes } from "./modes.ts";
 import {
   captureSnapshot,
   injectText,
@@ -77,6 +78,7 @@ Usage:
   rephrase rewrite [flags]         Rewrite draft/JSON read from stdin
   rephrase inject [flags]          Safely replace prompt in Rex pane
   rephrase adapters                List supported agent adapters
+  rephrase modes [init]            List rewrite modes or seed ~/.config/rephrase/modes/*.md
   rephrase config [init]           Print resolved config or write defaults
   rephrase upgrade [--check]       Check for and install the latest release
   rephrase version                 Print current version
@@ -91,7 +93,7 @@ Flags:
   --text TEXT       Text to inject (inject command)
   --submit          Press Enter after injecting (inject command)
   --no-clear        Do not send clear sequence before injecting
-  --force           Overwrite existing config (config init) or force upgrade
+  --force           Overwrite existing config/mode files (config init, modes init) or force upgrade
   --check           Check for a newer release without installing (upgrade)
   --window-ms MS    Double-tap window in ms for 'tap' (default 400)
   --version, -v     Print current version
@@ -165,6 +167,17 @@ async function main(): Promise<void> {
         2,
       ),
     );
+    return;
+  }
+
+  if (command === "modes") {
+    if (subcommand === "init") {
+      const result = initDefaultModeFiles({ force: Boolean(flags.force) });
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+
+    console.log(JSON.stringify({ dir: getModesDir(), modes: listModes() }, null, 2));
     return;
   }
 

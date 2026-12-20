@@ -1,6 +1,6 @@
 export type AgentId = "claude" | "codex" | "agy" | "pi" | "opencode" | "generic";
 
-export type RewriteMode = "balanced" | "concise" | "thorough" | "debug" | "plan";
+export type RewriteMode = "balanced" | "concise" | "thorough" | "debug" | "plan" | (string & {});
 
 export type LlmProvider = "anthropic" | "openai" | "openai-compatible" | "command";
 
