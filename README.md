@@ -30,7 +30,7 @@ Default keybind in Rex: **`Option + Space`** (`alt+space`).
 For double-tap Option (`⌥⌥`) on macOS via Karabiner-Elements or Hammerspoon, trigger:
 
 ```bash
-/Volumes/indrazm-ext/personal/promptimprove/dist/rephrase run
+/Volumes/indrazm-ext/personal/rephrase/dist/rephrase run
 ```
 
 Logs are written to `/tmp/rephrase.log`.

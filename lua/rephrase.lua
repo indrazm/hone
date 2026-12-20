@@ -2,7 +2,7 @@
 -- Detects terminal coding agent input (claude, codex, agy, pi, opencode)
 -- and rewrites it into a structured prompt, replacing the draft in place.
 
-local ROOT = "/Volumes/indrazm-ext/personal/promptimprove"
+local ROOT = "/Volumes/indrazm-ext/personal/rephrase"
 local BIN = ROOT .. "/dist/rephrase"
 -- NOTE: Rex init.lua requires a non-modifier key in rex.bind (bare Option/Alt
 -- double-tap is not supported by Rex's keymap parser). For true double-Option
